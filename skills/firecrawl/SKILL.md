@@ -17,15 +17,16 @@ LLM formats go to llama-swap (`192.168.1.100:8081`); search goes to SearXNG (`19
   from a terminal, `execute_code` or cron child and the fallback address is used silently. `fc`
   prints which of the three it used in `--help`, and says so when a call cannot reach the host.
 - No API key, no auth header. No credits are enforced.
-- Health: `curl -s $FC/v0/health/liveness` → `{"status":"ok"}`.
+- Health: `curl -s $FC/health/liveness` → `{"status":"ok"}` (it moved off `/v0/` when v0 was
+  removed; `/v0/health/liveness` is a 404).
 - `maxConcurrency` is 2 and the GPU is shared: **run requests sequentially**.
 
 Every command below was re-run against this instance on 2026-11-14 (build at upstream merge
-`97332ad00`); the 2026-11-18 merge to `78dff6264` re-checked the search, scrape and LLM paths on
-the rebuilt container: health, scrape (markdown 0.45 s; json 28 s cold, summary 6.8 s warm), search
-(web + news, SearXNG answering with fire-engine skipped, `.provenance` intact), the `github`
-category rejection and the `fc` wrapper still behave as written. Crawl, batch and parse carry over
-from the 2026-10-11 pass.
+`97332ad00`). The 2026-11-26 merge (`4e44b78db`, upstream `cb8e1c091`) **removed v0, v1,
+`/v2/extract`, several v2 search inputs and the Jev safe-search filter** — see the route, category
+and `safe` notes below — and re-checked on the rebuilt container: health, scrape,
+`droppedFormats`, search (SearXNG answering, `.provenance` intact, category pinning and the
+unknown-category refusal). Crawl, batch and parse carry over from the 2026-10-11 pass.
 
 ## `fc` (preferred)
 
@@ -52,12 +53,14 @@ fc parse document.pdf
   `droppedFormats` is the server naming what it could not produce (the LLM lock drops `json` and
   `summary` that way, and the scrape still reports success).
 - `search` prints what the chain actually did to stderr, `--json` included: an engine SearXNG could
-  not reach, a pin or a **category name the instance does not have** (that runs the instance's
-  DEFAULT search, so the rows are from engines nobody asked for), and `sii`'s count of the rows its
-  relevance filter removed. Silence there means the answer is what you asked for.
+  not reach, a pin or a **category name the instance does not have**, and `sii`'s count of the rows
+  its relevance filter removed. Silence there means the answer is what you asked for. On an unknown
+  category it says which way it went: every name unknown means the search was refused and you have
+  no rows, some unknown means the known half ran and the rows are real.
 - `--searxng-category` is the instance's own category (`finance poland`, `science`, comma-separated
-  for several). Not `--categories`, which is Firecrawl's research/pdf/developer/gov filter
-  (`github` was removed upstream and now answers HTTP 400; use `developer` or `includeDomains`).
+  for several). Not Firecrawl's own `categories` request field, which upstream has narrowed to
+  `pdf` alone — `github`, `research`, `developer` and `gov` are all HTTP 400 now, so narrow a
+  search with `includeDomains` instead.
 - Other options: `--wait MS`, `--all-content` (keep nav and footer), `--max-age MS` (scrape: accept
   a cached copy that fresh), `--json` (raw response,
   goes before the command), `--timeout S` (a scrape's own limit, sent to the API, and the wait for
@@ -102,13 +105,12 @@ curl -s $FC/v2/scrape -H 'Content-Type: application/json' \
   -d '{"url":"https://example.com","formats":["summary"]}' | jq -r .data.summary
 ```
 
-v2 takes the json format as an object in `formats`. `jsonOptions` is v1-only and v2 rejects it.
-Prefer this to `/extract`, which is deprecated here (v1 took 105 s). **Every `/v0` and `/v1` route
-(plus `/v2/extract`) answers 410 `ENDPOINT_REMOVED` from 2026-12-10** — until then they still work and
-answer with `Deprecation: @1793923200`, `Sunset: Thu, 10 Dec 2026 15:00:00 GMT` and a
-`Link: … rel="successor-version"` pointing at the v2 route (all three verified live 2026-11-14).
-`/v2/*` is unaffected, and so is the `/v0/health/liveness` probe above. Only builds from 2026-11-14 on
-carry those headers — their absence means the container predates the sunset table, not that the date moved.
+v2 takes the json format as an object in `formats`; the old sibling `jsonOptions` field is rejected.
+**`/v0`, `/v1` and `/v2/extract` are gone — every one answers 404, not the 410 the earlier sunset
+table promised for 2026-12-10.** Upstream deleted the routers ahead of that date rather than
+serving the deprecation headers, so there is nothing to migrate off any more: use `/v2/scrape` with
+a `json` format. `/v2/*` is otherwise unaffected, but the health probe moved to `/health/liveness`
+(see above). Verified live 2026-11-26.
 
 ### Search
 
@@ -120,8 +122,9 @@ curl -s $FC/v2/search -H 'Content-Type: application/json' \
 
 - `sources`: `web`, `news`, `images` → `.data.web`, `.data.news`, `.data.images`. This is the default
   SearXNG category selector: `news` → `SEARXNG_NEWS_CATEGORIES`, `images` → `images`, web →
-  `SEARXNG_CATEGORIES` (`general`). `--categories` is Firecrawl's own research/pdf/developer/gov filter,
-  **not** a SearXNG category; `github` answers HTTP 400 since the 2026-11-06 upstream merge.
+  `SEARXNG_CATEGORIES` (`general`). Firecrawl's own `categories` field is **not** a SearXNG
+  category, and upstream has narrowed it to `pdf` alone — `github`, `research`, `developer` and
+  `gov` are HTTP 400 (verified live 2026-11-26).
 - `"searxngCategory":"finance"` picks a SearXNG category per request — any name the instance knows
   (`finance`, `finance poland`, `science`, `q&a`, comma-separated for several). It overrides the
   category every requested source maps to, and suppresses the DuckDuckGo fallback, which cannot
@@ -130,8 +133,10 @@ curl -s $FC/v2/search -H 'Content-Type: application/json' \
 - `tbs`: `qdr:d`, `qdr:w`, `qdr:m`, `qdr:y` map to SearXNG `time_range`; `qdr:h` is dropped. A news-only
   request never falls back to DuckDuckGo web rows. On this instance a ranged news query can be empty
   (no reliable range-capable news engine), so omit `tbs` for the portfolio-style news sweeps.
-- `"safe":true` drops explicit hits by asking Jev (an external OpenCode Zen model, about 2–3 s
-  extra). The free tier returns 429 once its quota is spent.
+- `"safe":true` now sends SearXNG `safesearch=2` and nothing else. The 2026-11-26 merge deleted
+  the Jev/TypeSafe filter that used to score each result (`src/search/safe-search.ts`,
+  `src/lib/typesafe.ts`, `TYPESAFE_*` and the `@typesafe-ai/sdk` dependency are all gone), so
+  filtering is the instance's own and costs no extra time, and there is no external quota to spend.
 - `"scrapeOptions":{"formats":["markdown"]}` adds page markdown to each hit (slower).
 - Results come from SearXNG. An empty result usually means SearXNG engines failed, not that
   nothing exists — read `.provenance` to tell the two apart: `.provenance.provider` is whichever
@@ -191,8 +196,10 @@ HTML and PDF verified.
 ## Test suite (operator)
 
 - Unit layer: `bin/tests.sh` from the repo root (it calls the pinned vitest, starts a throwaway
-  redis, and removes it on exit). Current run (2026-11-18, merge `78dff6264`): 354 files pass,
-  8 skip, 0 fail — 5307 tests pass, 114 skip.
+  redis, and removes it on exit). Current run (2026-11-26, merge `4e44b78db`): 115 files pass,
+  5 skip, 0 fail — 1464 tests pass, 45 skip. The drop from the 2026-11-18 figures (354 files,
+  5307 tests) is upstream deleting v1 and the branding suites in that merge, not tests vanishing
+  from a broken run.
 - Snips: `cd apps/api && corepack pnpm harness pnpm test:snips` with
   `TEST_SUITE_SELF_HOSTED=true`, `TEST_SUITE_WEBSITE=http://127.0.0.1:4321` and
   `ALLOW_LOCAL_WEBHOOKS=true`. The harness owns the API/workers; do not run the snips against the
@@ -204,17 +211,25 @@ HTML and PDF verified.
   `ALLOW_LOCAL_WEBHOOKS=true`; without it `safeFetch` rejects private targets. `docker-compose.yaml`
   now forwards the variable, defaulting to `false`.
 - Postman: `./postman/run.sh` covers the SearXNG provider directly and through `/v2/search`
-  (provenance, category pinning, unknown-category refusal), plus one direct key check for
-  `OPENAI_API_KEY`, `TYPESAFE_API_KEY` and `BULL_AUTH_KEY` so a wrong key fails the run.
+  (provenance, category pinning, unknown-category refusal), plus a direct key check for
+  `OPENAI_API_KEY` (chat straight to llama-swap) and `BULL_AUTH_KEY` (Bull Board) so a wrong key
+  fails the run. The Jev folder and its `TYPESAFE_API_KEY` check went with the safe-search removal.
 
 ## Not available here
 
-These need fire-engine, browser sessions or cloud billing, so plan without them:
-`screenshot`, `actions`, `/v2/agent`, browser/interact, `changeTracking`, and team credit-usage.
+Two different failure shapes, and the 2026-11-26 merge moved several inputs from the first to the
+second — so a request that used to come back empty now comes back 400.
 
-Same for the upstream catalogue and research backends: `sources: ["alexandria","skills"]` need
-`FIRE_EXCHANGE_URL`, the `research`/`developer` categories need `RESEARCH_PROXY_URL`, and `gov` routing
-needs `GOV_ROUTING_ENABLED` + `SEARCH_PLATFORM_URL`. The `/v2/alexandria` provider route added in the
-2026-11-18 merge needs `FIRE_EXCHANGE_URL` too and answers `This endpoint is not available.` without it.
-None is set here, so those inputs are skipped and answer nothing (no error) — stay on
-`sources: web/news/images` with no `categories`.
+**Accepted, then dropped** (needs fire-engine or browser sessions, so it silently produces nothing
+and is named in `.data.droppedFormats`): `screenshot`, `actions`, browser/interact, and team
+credit-usage.
+
+**Rejected outright** — HTTP 400 `Invalid request body`, or 404 for a route (all verified live
+2026-11-26): the `changeTracking` format; `sources: ["alexandria","skills"]`; the `github`,
+`research`, `developer` and `gov` categories; and the `/v2/agent` and `/v2/alexandria` routes.
+Upstream removed these from the v2 schema rather than gating them on `FIRE_EXCHANGE_URL`,
+`RESEARCH_PROXY_URL` or `GOV_ROUTING_ENABLED`, so setting those variables would not bring them
+back here.
+
+Stay on `sources: web/news/images`, and narrow with `includeDomains` rather than `categories`
+(only `pdf` survives).

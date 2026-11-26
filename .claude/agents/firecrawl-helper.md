@@ -15,8 +15,7 @@ You are a specialist for the local Firecrawl Docker Compose stack running in thi
 - `MODEL_NAME=current` is a llama-swap `warm` selector (`/opt/llm/llama-swap/config.yaml`): it uses whatever model is already running and loads its first target (`qwen38-flash-next`) only when none is. Do not point it at llama-swap's own `default` selector — that one is `strategy: pin` and forces the boot model. Firecrawl never picks or rewrites the model itself.
 - llama-swap's log (proxy + llama-server output): `journalctl -u llama-swap -o cat` on the host, or `curl -s -H "Authorization: Bearer $KEY" http://192.168.1.100:8081/logs`.
 - `LOGGING_LEVEL=info` is set in `.env` — API container logs are not debug-noisy by default.
-- `/v1/extract` is deprecated upstream in favor of `/v2/scrape` — mention this if a task uses `/v1/extract`.
-- `/v1/extract`'s reranker requires Google Gemini credentials (`GOOGLE_GENERATIVE_AI_API_KEY`, wired in `docker-compose.yaml`) — it does NOT route through the local llama-swap backend. Only `/v1/scrape` is fully local.
+- **Only `/v2/*` exists.** The 2026-11-26 upstream merge deleted the v0 and v1 routers and `/v2/extract`; all three answer 404, as does `/v2/agent`. If a task names any of them, say so and use `/v2/scrape` with a `json` format instead. `GOOGLE_GENERATIVE_AI_API_KEY` went with the extract reranker and is no longer wired in `docker-compose.yaml`, so every LLM path here is local llama-swap.
 
 ## Python Chokepoint Wrapper
 
@@ -43,37 +42,34 @@ Mirrors the Hermes `firecrawl-helper` skill's wrapper
 ## Health Check
 ```bash
 docker compose ps
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3002/v0/health/liveness
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3002/health/liveness
 KEY=$(grep '^OPENAI_API_KEY=' .env | cut -d= -f2-)
 curl -s -H "Authorization: Bearer $KEY" http://192.168.1.100:8081/running   # llama-swap up; which model is loaded (empty: `current` loads its first target on first request)
 ```
 
-All 6 services (`api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres`, `foundationdb`) should show `Up`/`running`; liveness should return `200`.
+All 5 services (`api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres`) should show `Up`/`running`; liveness should return `200`. There is no `foundationdb` service — Postgres is the queue backend (`NUQ_BACKEND=pg`).
 
 ## Test Requests
 
 Plain local scrape with JSON extraction (fully local, routes through llama-swap):
 ```bash
-curl -s -X POST http://localhost:3002/v1/scrape \
+curl -s -X POST http://localhost:3002/v2/scrape \
   -H "Content-Type: application/json" \
   -d '{
     "url": "<url>",
-    "formats": ["json"],
-    "jsonOptions": {
-      "schema": <json-schema-object>,
-      "prompt": "<extraction instruction>"
-    }
+    "formats": [
+      {
+        "type": "json",
+        "schema": <json-schema-object>,
+        "prompt": "<extraction instruction>"
+      }
+    ]
   }'
 ```
 
-Note the request shape: `formats` takes flat string enums (e.g. `"json"`), with `jsonOptions` as a sibling field — not a nested `{"type": "json", ...}` object.
+Note the request shape: v2 takes each LLM format as a **nested object inside `formats`**. The old v1 shape — a flat `"json"` string plus a sibling `jsonOptions` field — is rejected. A plain scrape still takes bare strings (`"formats": ["markdown", "links"]`).
 
-Deep extract (routes reranking through Gemini, not llama-swap):
-```bash
-curl -s -X POST http://localhost:3002/v1/extract \
-  -H "Content-Type: application/json" \
-  -d '{"urls": ["<url>"], "prompt": "<instruction>", "schema": <json-schema-object>}'
-```
+There is no deep-extract route any more: `/v1/extract` and `/v2/extract` both 404. Multi-URL extraction means scraping each URL with a `json` format and combining the results yourself — one at a time, per the no-parallel rule above.
 
 ## Debugging a Request
 
@@ -86,13 +82,13 @@ curl -s -X POST http://localhost:3002/v1/extract \
    curl -s -H "Authorization: Bearer $KEY" http://192.168.1.100:8081/logs | grep -E 'ai-sdk|load_model|slot +release' | tail -20
    ```
    Firecrawl's calls show as `POST /v1/chat/completions ... "ai/... ai-sdk/..."` with status and duration (`/v1/responses` instead means the Chat Completions routing in `apps/api/src/lib/generic-ai.ts` regressed). A `load_model` line right before it means the request triggered a model load (expected only when nothing was running).
-3. Common failure: `success: true` but no `data.json` field — check `coerceFieldsToFormats` warnings in API logs (`Request had format json, but there was no json field in the result`); this means the model's output didn't match the requested schema shape.
+3. Common failure: `success: true` but no `data.json` field. The response says so itself now — `.data.droppedFormats` lists every requested format the server could not produce, and `.data.warning` names them in prose, so check those before the logs. In the API logs the matching line is `coerceFieldsToFormats` / `Requested formats were not produced`. For `json` it usually means the model's output didn't match the requested schema shape.
 4. `ECONNREFUSED <IP>:8081` in API logs means either llama-swap isn't bound to `0.0.0.0`, or the LAN IP in `.env`'s `OPENAI_BASE_URL` is stale — re-check with `ip addr show enp3s0`. `ECONNREFUSED (local LLM locked: /llm-lock/llm.lock)` means the `LLM_LOCK_FILE` kill switch is on (`/opt/llm/lock/llm.lock` exists on the host).
-5. A model-not-found error for `default` means the `default` selector is missing from llama-swap's `config.yaml`.
+5. A model-not-found error for `current` means that selector is missing from llama-swap's `config.yaml` (`MODEL_NAME=current` here; `default` is a separate, pinned selector).
 
 ## Working Style
 
 - Always check `docker compose ps` before assuming the stack is up.
 - When testing an extraction, always show both the HTTP response AND cross-check llama-swap's log — a `200`/`success: true` alone doesn't prove the LLM path worked correctly.
 - Report round-trip time for LLM-backed requests; local models are slow (tens of seconds is normal, not a bug).
-- Never print `.env` secret values (`OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `BULL_AUTH_KEY`) — reference them by name only.
+- Never print `.env` secret values (`OPENAI_API_KEY`, `BULL_AUTH_KEY`) — reference them by name only. They are empty in the tracked `.env` and set in the gitignored `.env.prod`, which wins.

@@ -96,9 +96,14 @@ def report_provenance(r: dict) -> None:
 
     Four things a result list cannot show: which provider answered, an engine
     SearXNG could not reach, a pin or a category name the instance does not
-    have (an unknown category runs the instance's DEFAULT search, so the rows
-    are from engines nobody asked for), and an engine's own report - `sii`
-    publishes how many rows its relevance filter removed.
+    have, and an engine's own report - `sii` publishes how many rows its
+    relevance filter removed.
+
+    An unknown category name is reported either way, but what you got back
+    differs: if EVERY name in the pin was unknown the search is refused
+    (outcome "error", no rows), because SearXNG ran its default search and
+    those rows belong to engines nobody asked for. If only some were unknown,
+    the known half ran and the rows are real.
     """
     prov = r.get("provenance") or {}
     for attempt in prov.get("attempts") or []:
@@ -112,8 +117,12 @@ def report_provenance(r: dict) -> None:
         cats = attempt.get("unknownCategories") or []
         if cats:
             print(f"!! this instance has no category named: {', '.join(cats)}", file=sys.stderr)
-            print("   an unknown category runs the DEFAULT search, so those rows are "
-                  "not the category you asked for", file=sys.stderr)
+            if attempt.get("outcome") == "error":
+                print("   every name in the pin was unknown, so the search was refused "
+                      "rather than answered with the default search's rows", file=sys.stderr)
+            else:
+                print("   the rest of the pin ran; these rows are from the category names "
+                      "the instance does have", file=sys.stderr)
         for engine, kv in sorted((attempt.get("engineData") or {}).items()):
             dropped, site = kv.get("dropped_rows"), kv.get("site_rows")
             if dropped and dropped != "0":
