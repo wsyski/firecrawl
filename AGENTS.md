@@ -11,10 +11,10 @@ infrastructure, and toolchain quirks.
   thinking/slot/lock fields) and `apps/api/src/lib/generic-ai.ts` (installs it as the OpenAI provider's
   `fetch` when `OPENAI_BASE_URL` is local).
 - Fork-only search layer: `apps/api/src/search/v2/` (`index.ts`, `searxng.ts`, `provenance.ts`, with
-  `index.test.ts` and `index.team-plan-class.test.ts`) routes search through the local SearXNG and adds
-  `.provenance` to results.
+  `index.test.ts`) routes search through the local SearXNG and adds `.provenance` to results; the provider
+  registry itself is upstream's `apps/api/src/search/providers.ts`.
 - Upstream merges are most likely to conflict in the fork-only files above, plus `config.ts`,
-  `controllers/v1/types.ts`, `docker-compose.yaml`, and the README fork section.
+  `search/providers.ts`, `controllers/v2/types.ts`, `docker-compose.yaml`, and the README fork section.
 - **Agent skill:** `skills/firecrawl/` is the source of truth for the `/firecrawl` skill in the user
   hub (`~/.agents/skills/firecrawl`). It documents only what this instance does. After editing it, run
   `bin/deploy-skills.sh --apply`; `bin/deploy-skills.sh --check` fails on drift, and with no flag the
@@ -41,7 +41,7 @@ docker compose up -d --build           # build + start everything
 docker compose up -d --build api       # rebuild/redeploy only the API after a code change
 docker compose ps
 docker compose logs api --tail=200
-curl -s -o /dev/null -w '%{http_code}\n' localhost:3002/v0/health/liveness   # expect 200
+curl -s -o /dev/null -w '%{http_code}\n' localhost:3002/health/liveness   # expect 200
 ```
 
 - The API container runs compiled code — rebuild it before testing a source change against it.
@@ -50,7 +50,7 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:3002/v0/health/liveness   # e
   `touch /opt/llm/lock/llm.lock` / `rm` it (no restart needed).
 - **No `searxng` service here** — SearXNG is a separate Compose project at `/opt/playground/searxng`,
   reached over the LAN via `SEARXNG_ENDPOINT` in `.env`. `/v2/search` falls back silently through
-  fire-engine → SearXNG → DuckDuckGo, so a broken SearXNG just returns no results. CI starts its own
+  SearXNG → DuckDuckGo, so a broken SearXNG just returns no results. CI starts its own
   SearXNG on `localhost:3434`; CI is not the local stack. ([DESIGN.md](DESIGN.md#search-provider-chain))
 
 ## Toolchain gotchas
@@ -72,7 +72,7 @@ All commands run from `apps/api/`. `pnpm` is not on `PATH` — use `corepack pnp
 ## API test-driven workflow
 
 1. Write or update end-to-end tests (called `snips`) that assert your win conditions. Snips live in
-   `apps/api/src/__tests__/snips/v2/` (v1 also exists).
+   `apps/api/src/__tests__/snips/v2/`.
    - 1 happy path (more per distinct code path); 1+ failure path(s).
    - Helpers (`scrape`, `crawl`, `search`, `idmux`, `Identity`, ...) and `scrapeTimeout` (90s) come from
      `./lib` (v2) or `../lib`.
@@ -105,11 +105,10 @@ the working tree.
 ```
 
 - Defaults to the untracked `firecrawl-integration-test.postman_environment.prod.json` (the one deployed
-  to Postman, carrying the keys). `FIRECRAWL_POSTMAN_ENV` forces the committed keyless copy, in which the
-  Jev requests skip themselves and Bull Board / Open API model listing fail.
+  to Postman, carrying the keys). `FIRECRAWL_POSTMAN_ENV` forces the committed keyless copy, in which
+  Bull Board / Open API model listing fail.
 - Credentials resolve shell export → `.env.prod` → the environment file; endpoints come from `.env`.
   Paths overridable via `FIRECRAWL_ENV` / `FIRECRAWL_SECRETS` / `FIRECRAWL_POSTMAN_ENV`.
-- Missing `TYPESAFE_API_KEY` warns rather than aborts and surfaces as a bare 401 from Zen.
 - Secrets go on the `newman` command line; never echo that command back with values.
 
 Details: [DESIGN.md](DESIGN.md#postman-integration-suite).
@@ -127,8 +126,8 @@ Never bypass knip with `--no-verify`; fix unused exports/files it reports, even 
 | Snips + shared helpers | `apps/api/src/__tests__/snips/v2/`, `.../snips/lib.ts` |
 | Harness (test infra) | `apps/api/src/harness.ts` |
 | Env schema | `apps/api/src/config.ts` |
-| Search providers + fallback chain | `apps/api/src/search/v2/index.ts` |
-| Fork LLM transport / Jev safe filter | `apps/api/src/lib/{local-model,generic-ai}.ts`, `src/search/safe-search.ts` |
+| Search providers + fallback chain | `apps/api/src/search/providers.ts`, `src/search/v2/index.ts` |
+| Fork LLM transport | `apps/api/src/lib/{local-model,generic-ai}.ts` |
 | Postman suite | `postman/run.sh`, `postman/firecrawl-integration-test.postman_collection.json` |
 | Unit-layer test runner | `bin/tests.sh` |
 | Vitest / Knip / Prettier / TS config | `apps/api/{vitest.config.ts,knip.config.ts,.prettierrc,tsconfig.json}` |

@@ -1,6 +1,8 @@
 import { SearchResultType } from "../../lib/entities";
 
-export type SearchProviderName = "fire-engine" | "searxng" | "duckduckgo";
+// The registered search provider names (searxng, duckduckgo, or an
+// extension's own), so any provider can appear in an attempt.
+export type SearchProviderName = string;
 
 export type SearchProviderOutcome =
   /** The provider answered with at least one result. */

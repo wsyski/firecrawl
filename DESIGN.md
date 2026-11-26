@@ -46,7 +46,7 @@ curated file lists, never this layer, so the failures are upstream bit-rot, now 
 `engine-forcing.test.ts` to wildcard-matches-base and no-throw-uninitialized (both the code's behavior since the
 feature landed), `specialtyHandler.test.ts` to an SVG fixture (JP2 became OCR-handled in upstream `6e059d4e8`),
 `extractImages.test.ts` to the html-transformer's empty-src-to-base-URL output, `run.test.ts` (monitoring) to the
-unparenthesized `site:` group (`aa85f190a`), the sunset route test to v0_scrape's now-present sunset, the exchange
+unparenthesized `site:` group (`aa85f190a`), the exchange
 ZDR test to a route that does not refuse forced-ZDR teams, and `ranker.test.ts` self-skips without
 `OPENAI_API_KEY` (embeddings are live). `WebScraper/__tests__/utils.test.ts` was deleted — it tested
 `WebCrawler.noSections`, removed upstream in `ba9fbd0ad` — and came back in the 2026-11-18 merge, rewritten
@@ -57,8 +57,8 @@ upstream's version when it matches this behavior.
 
 Re-measured 2026-11-18 after merging `upstream/main` (`0e535bc53`): 354 files pass, 8 skip, 0 fail (5307 tests
 passed, 114 skipped). The merge took upstream's rewritten `WebScraper/__tests__/utils.test.ts` and dropped
-`ranker.test.ts` with the module upstream deleted; the upstream `index.test.ts` team-plan tests were split into
-`index.team-plan-class.test.ts` because the fork's `index.test.ts` mocks the fire-engine client outright.
+`ranker.test.ts` with the module upstream deleted; the upstream team-plan tests now live in
+`controllers/v2/__tests__/search-team-plan-class.test.ts`, so the fork keeps no split copy of its own.
 
 ### Running one snip against an already-running stack
 
@@ -70,7 +70,7 @@ cd apps/api && set -a && . ../../.env && set +a && \
   pnpm exec vitest run src/__tests__/snips/v2/<file>.test.ts
 ```
 
-- `TEST_API_KEY`/`TEST_TEAM_ID` are consumed by `idmux`'s fallback identity when `IDMUX_URL` is unset; any value works while `USE_DB_AUTHENTICATION=false`.
+- `TEST_API_KEY`/`TEST_TEAM_ID` are consumed by `idmux`'s fallback identity when `IDMUX_URL` is unset; any value works.
 - `TEST_SUITE_SELF_HOSTED` must be set, or `lib.ts` refuses to run against the default local `TEST_SUITE_WEBSITE`.
 - The API container runs compiled code — rebuild it (`docker compose up -d --build api`) before testing a source change against it.
 
@@ -93,8 +93,7 @@ Three files, and the split is deliberate:
 Compose's `env_file` on `x-common-service` lists `.env` then `.env.prod`, so `.env.prod` wins. That ordering
 is the *only* override mechanism: an entry in `environment:` (`x-common-env`) beats `env_file`, so putting
 a secret there would clobber it with an empty interpolated value. Conversely, because `env_file` passes every
-key through, a new `config.ts` variable works without being listed in `x-common-env` — the historical
-`TYPESAFE_*`/`MAX_RAM` unset failures predate that.
+key through, a new `config.ts` variable works without being listed in `x-common-env`.
 
 The API process does **not** read the repo-root `.env`. `config.ts` and `index.ts` import `dotenv/config`,
 which reads `apps/api/.env` — a file that does not exist here. Running outside Compose therefore needs the
@@ -114,16 +113,15 @@ README: the scrape still succeeds, just without the LLM formats).
 caller asked for that the document does not contain, and a sentence naming the
 same formats is appended to `data.warning`. Both are set at the end of
 `coerceFieldsToFormats` from `findDroppedFormats` (`src/lib/dropped-formats.ts`),
-which holds the format-to-field map — `json`/`deterministicJson` accept either
-`json` or `extract`, `question`/`query` both answer into `answer`, `video`
-accepts `video` or `videos`. The field is present **only when something was
+which holds the format-to-field map — `json` accepts either
+`json` or `extract`, `question`/`query` both answer into `answer`. The field is present **only when something was
 dropped**, so its absence means nothing was.
 
-One path needs its own call: a `BrandingNotSupportedError` on a non-HTML page
-filters `branding` out of `meta.options.formats` before the transformers run
-(`scrapeURL/index.ts`), so `coerceFieldsToFormats` no longer counts it as
-requested. That branch calls `addDroppedFormats(document, "branding")` next to
-the warning it already set.
+One path needs its own call: a format the page cannot serve
+(`isFormatUnavailable`) is filtered out of `meta.options.formats` before the
+transformers run (`scrapeURL/index.ts`), so `coerceFieldsToFormats` no longer
+counts it as requested. That branch calls `addDroppedFormats` with the skipped
+formats next to the warning it already set.
 
 **Why a field and not an error.** Returning 4xx/5xx for a format that could not
 be produced was the other option, and it would break the callers this change
@@ -137,7 +135,8 @@ callers unchanged.
 
 ## Search provider chain
 
-`/v2/search` tries fire-engine → SearXNG → DuckDuckGo (`src/search/v2/index.ts`). Each provider returns
+`/v2/search` tries SearXNG (priority 50) → DuckDuckGo, the provider registry in `src/search/providers.ts`
+and `src/services/search-providers.ts`; the fork's provenance wrapper is `src/search/v2/index.ts`. Each provider returns
 early only when it yields results, and the whole function catches rather than throwing, so **no failure
 mode surfaces as an error** — the response is still `success: true` with empty groups. What used to make
 that undebuggable was that the choice was invisible; it is now in the response, so read `provenance`
@@ -167,7 +166,6 @@ scraping, job logging and `data` itself are untouched:
 { "success": true, "data": { "web": [] },
   "provenance": {
     "attempts": [
-      { "provider": "fire-engine", "outcome": "skipped", "detail": "FIRE_ENGINE_BETA_URL is not set" },
       { "provider": "searxng", "outcome": "empty",
         "unresponsiveEngines": [{ "engine": "google", "reason": "timeout" }] },
       { "provider": "duckduckgo", "outcome": "empty" }
@@ -232,7 +230,7 @@ instead of failing the search.
 
 ### Per-request SearXNG category
 
-`categories` is Firecrawl's own research/pdf/developer/gov filter (`github` answers 400 since upstream removed it) and has
+`categories` is Firecrawl's own pdf-only filter and has
 nothing to do with SearXNG's categories, so there was no way to ask this
 instance for `finance` or `finance poland` — the reason the portfolio project
 kept a second SearXNG client of its own. `/v2/search` now accepts
@@ -249,8 +247,7 @@ Two consequences, both deliberate:
   `finance`, so serving its generic web rows would be the same wrong-category
   substitution the news/images guard already refuses. The attempt is recorded
   as `skipped`, with the category in `detail`.
-- **SearXNG only.** On a fire-engine deployment the field is inert and the
-  attempt carries a `detail` saying so. The categories a request actually used
+- **SearXNG only.** The categories a request actually used
   come back in `provenance.searxngCategories`, so a caller never has to assume.
 - **A category this instance does not have is refused, not substituted.** See
   `unknownCategories` above. The instance has to report it for this to work:
@@ -259,7 +256,7 @@ Two consequences, both deliberate:
 
 **Not reachable from the CLI.** `firecrawl search` (the separate `firecrawl-cli`
 project; this repo carries only a link) has `--sources` and `--categories` —
-Firecrawl's own research/pdf/developer/gov filter — and no `--searxng-category`, so
+Firecrawl's own pdf-only filter — and no `--searxng-category`, so
 `searxngCategory` is an API-body field only. That is why the portfolio's
 `finance_news.py` still talks to SearXNG directly.
 
@@ -300,18 +297,16 @@ rebuild first. It resolves configuration from three sources:
 
 | What | Sources, in precedence order |
 |---|---|
-| credentials (`OPENAI_API_KEY`, `BULL_AUTH_KEY`, `TYPESAFE_API_KEY`) | shell export → `.env.prod` → the Postman environment file |
-| endpoints (`OPENAI_BASE_URL`, `TYPESAFE_BASE_URL`, `TYPESAFE_MODEL`) | shell export → `.env` |
+| credentials (`OPENAI_API_KEY`, `BULL_AUTH_KEY`) | shell export → `.env.prod` → the Postman environment file |
+| endpoints (`OPENAI_BASE_URL`) | shell export → `.env` |
 
 Two environment files exist and are not interchangeable. The committed
 `firecrawl-integration-test.postman_environment.json` has every endpoint filled in but blank keys; the
-untracked `.prod` copy carries `bullAuthKey`, `openApiKey` and `typesafeApiKey` and is the **default**, so a
+untracked `.prod` copy carries `bullAuthKey` and `openApiKey` and is the **default**, so a
 local run exercises the same values the Postman workspace sees. `FIRECRAWL_POSTMAN_ENV` forces the keyless
-copy, in which the Jev requests skip themselves and Bull Board / Open API model listing fail.
+copy, in which Bull Board / Open API model listing fail.
 
-Preflight distinguishes a hard stop (missing `OPENAI_API_KEY`, `BULL_AUTH_KEY` or `OPENAI_BASE_URL`) from a
-warning (missing `TYPESAFE_API_KEY`), because the latter surfaces only as a bare 401 from Zen on the Jev
-requests. It execs `newman` with secrets on the command line.
+Preflight stops on a missing `OPENAI_API_KEY`, `BULL_AUTH_KEY` or `OPENAI_BASE_URL`. It execs `newman` with secrets on the command line.
 
 ## Agent skill
 
@@ -320,8 +315,8 @@ requests. It execs `newman` with secrets on the command line.
 - the build skills that lived in `skills/` (SDK onboarding, API keys, cloud endpoints);
 - the hub's 9-skill `firecrawl/cli` set.
 
-Both described cloud Firecrawl. Here there is no auth and no fire-engine, so screenshots, actions,
-browser/interact and agent don't exist. LLM formats run on the local model. Every command in the skill
+Both described cloud Firecrawl. Here there is no auth and no fire-engine, so screenshots and actions
+don't work, and browser/interact and agent are gone from the code. LLM formats run on the local model. Every command in the skill
 was run against this instance; the unsupported list comes from the same probe.
 
 The skill describes this deployment, so it lives next to it and is mirrored into `~/.agents/skills/`

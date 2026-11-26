@@ -40,8 +40,7 @@ Get this baseline working before swapping backends or adding providers.
 The root `.env` supplies every value the stack consumes and is tracked; credentials live in
 `.env.prod`, which is not. `docker-compose.yaml` passes both into the API container through
 `env_file`, loaded in that order, so `.env.prod` wins on conflict. A key present in neither
-place is silently ignored, which is how `TYPESAFE_API_KEY` and `MAX_RAM` once ran unset inside
-the container while looking configured.
+place is silently ignored.
 
 Three details matter when editing these:
 
@@ -52,7 +51,7 @@ Three details matter when editing these:
 - **A shell variable beats both.** Compose reads the environment before `.env` for
   interpolation, so `export BULL_AUTH_KEY=…` makes edits to `.env.prod` have no effect until
   the variable is unset in that shell. Check with
-  `env | grep -E 'OPENAI_API_KEY|TYPESAFE_API_KEY|BULL_AUTH_KEY'`.
+  `env | grep -E 'OPENAI_API_KEY|BULL_AUTH_KEY'`.
 - **In a `.env`, the last assignment wins.** Keep each key defined once.
 
 Do not use `apps/api/.env.example` as a drop-in Compose contract — that file documents the
@@ -110,22 +109,19 @@ other variables in the API container's environment.
 | `ADMIN_INTERNAL_HOST` | `localhost` | Address the internal listener binds to. Bind a wider address only behind a network policy that limits who can reach the port. |
 
 Header-authenticated routes: `GET /admin/ops/redis-health`,
-`POST /admin/ops/acuc-cache-clear`,
-`POST /admin/ops/ip-restriction-cache-clear`,
-`POST /admin/ops/key-restriction-cache-clear` and
-`POST /admin/ops/concurrency-queue-backfill`.
+`POST /admin/ops/concurrency-queue-backfill`, `GET /admin/ops/metrics`,
+`GET /admin/ops/nuq-metrics`, `GET /admin/ops/nuq-fdb-metrics`, and the queue
+UI at `/admin/ops/queues`. Each `/admin/<key>/...` route serves the same
+handler through the same key check.
 
 Internal listener routes, none of which need a key: the queue UI at
 `/admin/queues`; metrics at `GET /admin/metrics`, `GET /admin/nuq-metrics`,
-`GET /admin/nuq-fdb-metrics` and `GET /admin/index-queue-prometheus`; and
-`GET /admin/redis-health`, `GET /admin/feng-check`,
-`GET /admin/precrawl` (queues a precrawl run), `POST /admin/fsearch` (runs a
-search) and `POST /admin/crawl-monitor` (still requires an API key and credits).
-Anyone who can reach the port can use them.
+and `GET /admin/nuq-fdb-metrics`; and `GET /admin/redis-health`. Anyone who
+can reach the port can use them.
 
 The `firecrawl_admin_path_route_requests_total` metric counts requests to the
-`/admin/<key>/...` routes, so you can confirm nothing still uses them before
-turning them off.
+`/admin/<key>/...` routes by `route` and `caller` (never the key), so you can
+confirm nothing still uses them before turning them off.
 
 Stuck? Open a
 [self-host issue template](https://github.com/firecrawl/firecrawl/issues/new?template=self_host_issue.md)

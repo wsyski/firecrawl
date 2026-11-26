@@ -44,13 +44,6 @@ describe("findDroppedFormats", () => {
     ).toEqual([]);
   });
 
-  it("accepts either video field for the video format", () => {
-    expect(
-      findDroppedFormats([{ type: "video" }], doc({ videos: [] })),
-    ).toEqual([]);
-    expect(findDroppedFormats([{ type: "video" }], doc())).toEqual(["video"]);
-  });
-
   it("treats question and query as the same answer field", () => {
     expect(
       findDroppedFormats(
@@ -75,11 +68,11 @@ describe("findDroppedFormats", () => {
             schema: undefined,
             prompt: undefined,
           } as FormatObject,
-          { type: "deterministicJson" } as FormatObject,
+          { type: "json", schema: undefined, prompt: "p" } as FormatObject,
         ],
         doc(),
       ),
-    ).toEqual(["json", "deterministicJson"]);
+    ).toEqual(["json"]);
   });
 
   it("reports nothing for an empty formats list", () => {
@@ -135,7 +128,7 @@ describe("addDroppedFormats", () => {
 
   it("merges without duplicating", () => {
     const d = doc({ droppedFormats: ["summary"] });
-    addDroppedFormats(d, "branding", "summary");
-    expect(d.droppedFormats!.slice().sort()).toEqual(["branding", "summary"]);
+    addDroppedFormats(d, "screenshot", "summary");
+    expect(d.droppedFormats!.slice().sort()).toEqual(["screenshot", "summary"]);
   });
 });

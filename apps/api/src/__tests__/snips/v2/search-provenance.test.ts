@@ -20,9 +20,7 @@ describeIf(HAS_SEARCH)("search provenance", () => {
     expect(Array.isArray(provenance.attempts)).toBe(true);
     expect(provenance.attempts.length).toBeGreaterThan(0);
     for (const attempt of provenance.attempts) {
-      expect(["fire-engine", "searxng", "duckduckgo"]).toContain(
-        attempt.provider,
-      );
+      expect(["searxng", "duckduckgo"]).toContain(attempt.provider);
       expect(["results", "empty", "error", "skipped"]).toContain(
         attempt.outcome,
       );

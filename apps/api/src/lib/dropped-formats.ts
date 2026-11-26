@@ -18,21 +18,12 @@ const FORMAT_FIELDS: Record<FormatType, (keyof Document)[]> = {
   links: ["links"],
   images: ["images"],
   summary: ["summary"],
-  // Both populate document.json; the v1 compatibility path keeps it in extract.
   json: ["json", "extract"],
-  deterministicJson: ["json", "extract"],
-  changeTracking: ["changeTracking"],
   screenshot: ["screenshot"],
   attributes: ["attributes"],
   // question and its legacy alias query both answer into document.answer.
   question: ["answer"],
   query: ["answer"],
-  highlights: ["highlights"],
-  branding: ["branding"],
-  product: ["product"],
-  menu: ["menu"],
-  audio: ["audio"],
-  video: ["video", "videos"],
 };
 
 export function findDroppedFormats(

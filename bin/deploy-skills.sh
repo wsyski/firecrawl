@@ -13,7 +13,7 @@
 # backs anything up or touches the hub.
 #
 # --check SKIPS when the hub is absent. CI and other checkouts have no ~/.agents, and a
-# check that fails for that reason teaches people to ignore it; .github/workflows/skills.yml
+# check that fails for that reason teaches people to ignore it; .github/workflows/test-ci-scripts.yml
 # turns a skip back into a failure where it actually matters.
 #
 # Exit: 0 dry run printed, deployed, or no drift; 1 drift under --check or a failed copy;

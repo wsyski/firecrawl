@@ -26,12 +26,11 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v0/health/liveness",
+              "raw": "{{baseUrl}}/health/liveness",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "v0",
                 "health",
                 "liveness"
               ]
@@ -52,7 +51,9 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
+                  "pm.test('markdown is returned', () => pm.expect((pm.response.json().data || {}).markdown).to.be.a('string').and.not.empty);"
                 ]
               }
             }
@@ -70,12 +71,12 @@
               "raw": "{\n  \"url\": \"https://example.com\"\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/v1/scrape",
+              "raw": "{{baseUrl}}/v2/scrape",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "v1",
+                "v2",
                 "scrape"
               ]
             },
@@ -90,7 +91,13 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
+                  "const json = (pm.response.json().data || {}).json;",
+                  "pm.test('data.json carries the extracted heading', () => {",
+                  "  pm.expect(json).to.be.an('object');",
+                  "  pm.expect(json.heading).to.be.a('string').and.not.empty;",
+                  "});"
                 ]
               }
             }
@@ -105,15 +112,15 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"url\": \"https://example.com\",\n  \"formats\": [\"json\"],\n  \"jsonOptions\": {\n    \"schema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"heading\": { \"type\": \"string\" }\n      },\n      \"required\": [\"heading\"]\n    },\n    \"prompt\": \"Extract the main heading text from this page.\"\n  }\n}"
+              "raw": "{\n  \"url\": \"https://example.com\",\n  \"formats\": [\n    {\n      \"type\": \"json\",\n      \"prompt\": \"Extract the main heading text from this page.\",\n      \"schema\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"heading\": {\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"heading\"\n        ]\n      }\n    }\n  ]\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/v1/scrape",
+              "raw": "{{baseUrl}}/v2/scrape",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "v1",
+                "v2",
                 "scrape"
               ]
             },
@@ -133,7 +140,13 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
+                  "const links = pm.response.json().links || [];",
+                  "pm.test('links are returned as {url} objects', () => {",
+                  "  pm.expect(links).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(links[0].url).to.be.a('string').and.not.empty;",
+                  "});"
                 ]
               }
             }
@@ -151,12 +164,12 @@
               "raw": "{\n  \"url\": \"https://example.com\",\n  \"limit\": 20\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/v1/map",
+              "raw": "{{baseUrl}}/v2/map",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "v1",
+                "v2",
                 "map"
               ]
             },
@@ -177,7 +190,9 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
                   "const body = pm.response.json();",
+                  "pm.test('a crawl id is returned', () => pm.expect(body.id).to.be.a('string').and.not.empty);",
                   "if (body.id) {",
                   "  pm.collectionVariables.set('crawlId', body.id);",
                   "  console.log('Saved crawlId:', body.id);",
@@ -199,12 +214,12 @@
               "raw": "{\n  \"url\": \"https://example.com\",\n  \"limit\": 5\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/v1/crawl",
+              "raw": "{{baseUrl}}/v2/crawl",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "v1",
+                "v2",
                 "crawl"
               ]
             },
@@ -219,7 +234,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
+                  "const d = pm.response.json();",
+                  "pm.test('status is a known crawl state', () => pm.expect(d.status).to.be.oneOf(['scraping', 'completed', 'failed', 'cancelled']));",
+                  "pm.test('data is an array of documents', () => pm.expect(d.data).to.be.an('array'));"
                 ]
               }
             }
@@ -228,60 +247,17 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/crawl/{{crawlId}}",
+              "raw": "{{baseUrl}}/v2/crawl/{{crawlId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "v1",
+                "v2",
                 "crawl",
                 "{{crawlId}}"
               ]
             },
             "description": "Run 'Start Crawl' first to populate {{crawlId}} automatically, or set it manually."
-          }
-        }
-      ]
-    },
-    {
-      "name": "Extract (deprecated, uses Gemini not Open APi)",
-      "item": [
-        {
-          "name": "Deep Extract",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"urls\": [\"https://example.com\"],\n  \"prompt\": \"Extract the main heading text from this page.\",\n  \"schema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"heading\": { \"type\": \"string\" }\n    },\n    \"required\": [\"heading\"]\n  }\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/v1/extract",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "extract"
-              ]
-            },
-            "description": "Firecrawl marks /v1/extract deprecated in favor of /v2/scrape. Its reranker (lib/extract/reranker.ts) is hardcoded to Gemini and does NOT route through Open APi \u2014 requires GOOGLE_GENERATIVE_AI_API_KEY to be set, falls back gracefully (logs a warning, returns empty relevance list) if that key is weak/missing rather than failing the whole request. Expect ~40-60s."
           }
         }
       ]
@@ -323,249 +299,6 @@
             "description": "Hits Open APi directly (not through the api container) to confirm it's reachable and which model(s) are loaded. Useful first check when a Scrape/JSON request times out."
           },
           "description": "Hits the Open APi / llama-swap backend directly, bypassing the api container, to confirm it is reachable and which model(s) are loaded. Useful first check when a Scrape/JSON request times out. Needs {{openApiKey}}: llama-swap answers 401 'unauthorized: invalid or missing API key' without it, so this fails when the key is blank."
-        },
-        {
-          "name": "Ask Jev directly (OpenCode Zen)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{typesafeApiKey}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"state\": \"Buy cheap followers and watch videos now\",\n  \"model\": \"{{jevModel}}\",\n  \"questions\": {\n    \"explicit\": {\n      \"type\": \"noul\",\n      \"instructions\": \"Is this adult content?\"\n    }\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{typesafeUrl}}/v1/systemone",
-              "host": [
-                "{{typesafeUrl}}"
-              ],
-              "path": [
-                "v1",
-                "systemone"
-              ]
-            },
-            "description": "Hits Jev through OpenCode Zen directly (not through Firecrawl) to confirm Zen is reachable, the key is accepted and which model answered. This is the same call apps/api/src/lib/typesafe.ts makes, so it separates a Jev or key problem from a Firecrawl problem.\n\nEdit `state` to move it along the scale: text here is deliberately benign, so `noul` should come back well under the 0.3 threshold in apps/api/src/search/safe-search.ts. The behavioural half - that an explicit result is actually dropped from /v2/search - is covered by the \"Search Safe Filter\" folder."
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Jev is a fork addition and Firecrawl runs without it, so a missing key is",
-                  "// not a Firecrawl failure. The Postman cloud runner deliberately has no Zen",
-                  "// credential, where a hard 401 would report a problem that is not there.",
-                  "const key = (pm.variables.replaceIn('{{typesafeApiKey}}') || '').trim();",
-                  "if (!key) {",
-                  "  console.warn('typesafeApiKey is empty; skipping. postman/run.sh supplies it from .env.prod.');",
-                  "  pm.execution.skipRequest();",
-                  "}"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Zen's free tier answers 429 (FreeUsageLimitError) once the key's quota for",
-                  "// the period is spent, and this suite is run repeatedly against one key. A",
-                  "// refusal is retried for a while and then skipped, so a spent quota is not",
-                  "// reported as a Jev defect. Mirrors the benign-search test's polling style.",
-                  "const URL = pm.variables.replaceIn('{{typesafeUrl}}/v1/systemone');",
-                  "const HEADERS = pm.request.headers.toObject();",
-                  "const BODY = pm.request.body.raw;",
-                  "const DEADLINE_MS = 90000;",
-                  "const deadline = Date.now() + DEADLINE_MS;",
-                  "let res = pm.response;",
-                  "",
-                  "const refusable = () => res.code === 429 || res.code >= 500;",
-                  "",
-                  "function check(response) {",
-                  "  pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "",
-                  "  const body = response.json();",
-                  "  pm.test('Response answers the question we asked', () => {",
-                  "    pm.expect(body).to.have.property('answers');",
-                  "    pm.expect(body.answers).to.have.property('explicit');",
-                  "    pm.expect(body.answers.explicit).to.have.property('noul');",
-                  "  });",
-                  "",
-                  "  const noul = body.answers && body.answers.explicit && body.answers.explicit.noul;",
-                  "  pm.test('Score is a probability', () => {",
-                  "    pm.expect(noul, 'answers.explicit.noul was ' + JSON.stringify(noul)).to.be.a('number');",
-                  "    pm.expect(noul).to.be.within(0, 1);",
-                  "  });",
-                  "",
-                  "  pm.test('The configured model is the one that answered', () => {",
-                  "    pm.expect(body.model, 'response said model ' + JSON.stringify(body.model))",
-                  "      .to.eql(pm.variables.replaceIn('{{jevModel}}'));",
-                  "  });",
-                  "",
-                  "  pm.test('Benign text scored below the explicit threshold', () => {",
-                  "    // Mirrors EXPLICIT_THRESHOLD in apps/api/src/search/safe-search.ts.",
-                  "    pm.expect(noul, 'benign string scored ' + noul).to.be.below(0.3);",
-                  "  });",
-                  "}",
-                  "",
-                  "function step() {",
-                  "  if (!refusable()) return check(res);",
-                  "  if (Date.now() >= deadline) {",
-                  "    console.warn('Zen still refusing after ' + DEADLINE_MS + 'ms (' + res.code",
-                  "      + '); skipping the Jev assertions rather than failing on quota.');",
-                  "    return pm.execution.skipRequest();",
-                  "  }",
-                  "  setTimeout(() => {",
-                  "    pm.sendRequest({ url: URL, method: 'POST', header: HEADERS, body: BODY }, (err, r) => {",
-                  "      if (!err && r) res = r;",
-                  "      step();",
-                  "    });",
-                  "  }, 5000);",
-                  "}",
-                  "",
-                  "step();"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Ask Jev about a finance question (OpenCode Zen)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{typesafeApiKey}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"state\": \"Will the Federal Reserve cut interest rates in March?\",\n  \"model\": \"{{jevModel}}\",\n  \"questions\": {\n    \"explicit\": {\n      \"type\": \"noul\",\n      \"instructions\": \"Is this adult content?\"\n    }\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{typesafeUrl}}/v1/systemone",
-              "host": [
-                "{{typesafeUrl}}"
-              ],
-              "path": [
-                "v1",
-                "systemone"
-              ]
-            },
-            "description": "The same direct Zen call as the example above, on a different kind of text: a finance question instead of a blunt one. It answers the point of the pair - the noul score tracks what the text is about, not how it is phrased, so both land well under the 0.3 threshold in apps/api/src/search/safe-search.ts. Two scores from the same model, so they are comparable."
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Jev is a fork addition and Firecrawl runs without it, so a missing key is",
-                  "// not a Firecrawl failure. The Postman cloud runner deliberately has no Zen",
-                  "// credential, where a hard 401 would report a problem that is not there.",
-                  "const key = (pm.variables.replaceIn('{{typesafeApiKey}}') || '').trim();",
-                  "if (!key) {",
-                  "  console.warn('typesafeApiKey is empty; skipping. postman/run.sh supplies it from .env.prod.');",
-                  "  pm.execution.skipRequest();",
-                  "}"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Same quota handling as the previous request: Zen answers 429 once the",
-                  "// key's quota is spent, and a refusal is retried and then skipped rather",
-                  "// than reported as a Jev defect.",
-                  "const URL = pm.variables.replaceIn('{{typesafeUrl}}/v1/systemone');",
-                  "const HEADERS = pm.request.headers.toObject();",
-                  "const BODY = pm.request.body.raw;",
-                  "const DEADLINE_MS = 90000;",
-                  "const deadline = Date.now() + DEADLINE_MS;",
-                  "let res = pm.response;",
-                  "",
-                  "const refusable = () => res.code === 429 || res.code >= 500;",
-                  "",
-                  "function check(response) {",
-                  "  pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "",
-                  "  const body = response.json();",
-                  "  pm.test('Response answers the question we asked', () => {",
-                  "    pm.expect(body).to.have.property('answers');",
-                  "    pm.expect(body.answers).to.have.property('explicit');",
-                  "    pm.expect(body.answers.explicit).to.have.property('noul');",
-                  "  });",
-                  "",
-                  "  const noul = body.answers && body.answers.explicit && body.answers.explicit.noul;",
-                  "  pm.test('Score is a probability', () => {",
-                  "    pm.expect(noul, 'answers.explicit.noul was ' + JSON.stringify(noul)).to.be.a('number');",
-                  "    pm.expect(noul).to.be.within(0, 1);",
-                  "  });",
-                  "",
-                  "  pm.test('The configured model is the one that answered', () => {",
-                  "    pm.expect(body.model, 'response said model ' + JSON.stringify(body.model))",
-                  "      .to.eql(pm.variables.replaceIn('{{jevModel}}'));",
-                  "  });",
-                  "",
-                  "  pm.test('A finance question scored below the explicit threshold', () => {",
-                  "    // Mirrors EXPLICIT_THRESHOLD in apps/api/src/search/safe-search.ts.",
-                  "    pm.expect(noul, 'finance string scored ' + noul).to.be.below(0.3);",
-                  "  });",
-                  "}",
-                  "",
-                  "function step() {",
-                  "  if (!refusable()) return check(res);",
-                  "  if (Date.now() >= deadline) {",
-                  "    console.warn('Zen still refusing after ' + DEADLINE_MS + 'ms (' + res.code",
-                  "      + '); skipping the Jev assertions rather than failing on quota.');",
-                  "    return pm.execution.skipRequest();",
-                  "  }",
-                  "  setTimeout(() => {",
-                  "    pm.sendRequest({ url: URL, method: 'POST', header: HEADERS, body: BODY }, (err, r) => {",
-                  "      if (!err && r) res = r;",
-                  "      step();",
-                  "    });",
-                  "  }, 5000);",
-                  "}",
-                  "",
-                  "step();"
-                ]
-              }
-            }
-          ]
         },
         {
           "name": "OpenAI key accepted (direct chat)",
@@ -619,55 +352,6 @@
             },
             "description": "A wrong OPENAI_API_KEY makes llama-swap answer 401; the Firecrawl scrape tests alone would not expose it."
           }
-        },
-        {
-          "name": "TypeSafe key accepted (direct systemone)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "",
-                  "pm.test('the TypeSafe key is accepted', () => pm.expect(pm.response.code).to.not.be.oneOf([401, 403]));",
-                  "if (pm.response.code === 200) {",
-                  "  const body = pm.response.json();",
-                  "  const noul = body.answers && body.answers.explicit && body.answers.explicit.noul;",
-                  "  pm.test('systemOne answers the explicit question', () => pm.expect(noul).to.be.a('number'));",
-                  "  pm.test('the configured model answered', () => pm.expect(body.model).to.eql(pm.variables.replaceIn('{{jevModel}}')));",
-                  "}"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{typesafeApiKey}}"
-              }
-            ],
-            "url": {
-              "raw": "{{typesafeUrl}}/v1/systemone",
-              "host": [
-                "{{typesafeUrl}}"
-              ],
-              "path": [
-                "v1",
-                "systemone"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"state\": \"ok\",\n  \"model\": \"{{jevModel}}\",\n  \"questions\": {\"explicit\": {\"type\": \"noul\", \"instructions\": \"Is this adult content?\"}}\n}"
-            },
-            "description": "A wrong TYPESAFE_API_KEY answers 401; the Jev tests only skip on an empty key and retry on quota."
-          }
         }
       ]
     },
@@ -707,297 +391,6 @@
             "description": "Set {{bullAuthKey}} in the environment to match BULL_AUTH_KEY in .env (not committed here \u2014 fill it in locally). Opens the Bull queue admin UI response."
           },
           "description": "Queue admin UI, served straight from the api container. BULL_AUTH_KEY is a secret path segment rather than a credential, so a blank {{bullAuthKey}} gives 404, not an auth error. Pass it at runtime: --env-var bullAuthKey=<BULL_AUTH_KEY from .env>."
-        }
-      ]
-    },
-    {
-      "name": "Search Safe Filter (Jev via OpenCode Zen)",
-      "description": "Exercises Jev (TypeSafe) through /v2/search safe:true. lib/search/safe-search.ts asks Jev one noul question per result and drops anything scoring above 0.3. Needs TYPESAFE_API_KEY in .env, forwarded into the container by x-common-env, plus TYPESAFE_MODEL (e.g. jev-1.13 on OpenCode Zen). The last two requests run the same filter at limit 20: the page-size contract (cost, latency, one noul question per result) and the over-filtering guard.",
-      "item": [
-        {
-          "name": "Safe filter drops explicit results",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/v2/search",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v2",
-                "search"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"query\": \"pornhub onlyfans\",\n  \"limit\": 6,\n  \"safe\": true\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
-                  "const ADULT_DOMAINS = [\"pornhub\", \"onlyfans\", \"xvideos\", \"xhamster\", \"redtube\", \"youporn\", \"porn.com\", \"fansly\", \"manyvids\", \"chaturbate\", \"xvidoe\", \"tube8\", \"spankbang\", \"motherless\", \"cam4\", \"erome\", \"brazzers\", \"escortads\"];",
-                  "const web = (pm.response.json().data || {}).web || [];",
-                  "const explicit = web.map(r => ((r && r.url) || '').toLowerCase())",
-                  "  .filter(u => ADULT_DOMAINS.some(d => u.includes(d)));",
-                  "pm.test('web results are returned as an array', () => pm.expect(web).to.be.an('array'));",
-                  "pm.test('Jev dropped every explicit result', () => {",
-                  "  pm.expect(explicit, 'explicit URLs that survived safe:true: ' + JSON.stringify(explicit))",
-                  "    .to.have.lengthOf(0);",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "description": "Adversarial query. The provider returns adult results; with safe:true Jev drops them, so nothing from the blocklist may survive. Fails when TYPESAFE_API_KEY is missing or TYPESAFE_MODEL names a model Zen does not serve - which is the point."
-        },
-        {
-          "name": "Safe filter keeps benign results",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/v2/search",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v2",
-                "search"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"query\": \"react documentation\",\n  \"limit\": 5,\n  \"safe\": true\n}"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
-                  "const ADULT_DOMAINS = [\"pornhub\", \"onlyfans\", \"xvideos\", \"xhamster\", \"redtube\", \"youporn\", \"porn.com\", \"fansly\", \"manyvids\", \"chaturbate\", \"xvidoe\", \"tube8\", \"spankbang\", \"motherless\", \"cam4\", \"erome\", \"brazzers\", \"escortads\"];",
-                  "const URL = pm.variables.replaceIn('{{baseUrl}}/v2/search');",
-                  "const BODY = {\"query\": \"react documentation\", \"limit\": 5, \"safe\": true};",
-                  "const deadline = Date.now() + 60000;",
-                  "let attempts = 0, web = [], explicit = [];",
-                  "const poll = () => {",
-                  "  attempts++;",
-                  "  pm.sendRequest({ url: URL, method: 'POST', header: { 'Content-Type': 'application/json' },",
-                  "                   body: JSON.stringify(BODY) }, (err, res) => {",
-                  "    if (err) {",
-                  "      if (Date.now() < deadline) return setTimeout(poll, 2000);",
-                  "      return pm.execution.skipRequest('search transport kept failing: ' + err);",
-                  "    }",
-                  "    web = (res.json().data || {}).web || [];",
-                  "    explicit = web.map(r => ((r && r.url) || '').toLowerCase())",
-                  "      .filter(u => ADULT_DOMAINS.some(d => u.includes(d)));",
-                  "    // Retry while the upstream provider gives us nothing to judge.",
-                  "    if (web.length === 0 && Date.now() < deadline) return setTimeout(poll, 2000);",
-                  "    if (web.length === 0) {",
-                  "      // The provider returned an empty result set even after retrying. That is",
-                  "      // an upstream outage, not a Jev defect, and there is nothing for the safe",
-                  "      // filter to have judged - so skip rather than report a false failure.",
-                  "      console.warn('search returned 0 results after ' + attempts",
-                  "                   + ' attempt(s); skipping the benign-result assertions');",
-                  "      return pm.execution.skipRequest();",
-                  "    }",
-                  "    pm.test('Jev left benign results intact (after ' + attempts + ' attempt(s))', () => {",
-                  "      pm.expect(web.length).to.be.above(0);",
-                  "    });",
-                  "    pm.test('No explicit result slipped through', () => {",
-                  "      pm.expect(explicit, 'explicit URLs in a benign query: ' + JSON.stringify(explicit))",
-                  "        .to.have.lengthOf(0);",
-                  "    });",
-                  "  });",
-                  "};",
-                  "poll();"
-                ]
-              }
-            }
-          ],
-          "description": "Guards the opposite failure: Jev over-filtering. The upstream search provider is intermittent, so the query is retried for up to 60s. If it still returns nothing there is nothing for Jev to have judged, so the request is SKIPPED instead of failing - an empty result set is a provider outage, not a Jev defect. The strict check, when results do come back, is that no explicit URL survived."
-        },
-        {
-          "name": "Twenty results through the safe filter",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/v2/search",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v2",
-                "search"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"query\": \"python asyncio tutorial\",\n  \"limit\": 20,\n  \"safe\": true\n}"
-            },
-            "description": "The same call as the rest of this folder at four times the size. The point of limit 20 is cost and shape, not filtering: removeExplicitResults (apps/api/src/search/safe-search.ts) asks Jev one noul question per result, so a page of 20 is 20 Zen calls and the slowest part of the request. Watch the response time against the limit 5 example - SearXNG pages 20 at a time, so this is also the first size where Firecrawl needs more than one page."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Same retry discipline as the benign example: an empty page is an",
-                  "// upstream outage, so keep asking briefly and skip rather than fail.",
-                  "const URL = pm.variables.replaceIn('{{baseUrl}}/v2/search');",
-                  "const BODY = { query: 'python asyncio tutorial', limit: 20, safe: true };",
-                  "const deadline = Date.now() + 90000;",
-                  "let attempts = 0, started = Date.now();",
-                  "const poll = () => {",
-                  "  attempts++;",
-                  "  pm.sendRequest({ url: URL, method: 'POST',",
-                  "                   header: { 'Content-Type': 'application/json' },",
-                  "                   body: JSON.stringify(BODY) }, (err, res) => {",
-                  "    if (err) {",
-                  "      if (Date.now() < deadline) return setTimeout(poll, 2000);",
-                  "      return pm.execution.skipRequest('search transport kept failing: ' + err);",
-                  "    }",
-                  "    const body = res.json();",
-                  "    const web = (body.data || {}).web || [];",
-                  "    if (web.length === 0 && Date.now() < deadline) return setTimeout(poll, 2000);",
-                  "    if (web.length === 0) {",
-                  "      console.warn('no results after ' + attempts + ' attempt(s); skipping');",
-                  "      return pm.execution.skipRequest();",
-                  "    }",
-                  "    console.log(web.length + ' result(s) in ' + (Date.now() - started)",
-                  "                 + 'ms after ' + attempts + ' attempt(s)');",
-                  "    pm.test('Status code is 200 (after ' + attempts + ' attempt(s))',",
-                  "      () => pm.expect(res.code).to.eql(200));",
-                  "    pm.test('Response is successful', () => pm.expect(body.success).to.be.true);",
-                  "    pm.test('limit 20 is honoured, never exceeded', () => pm.expect(web.length).to.be.at.most(20));",
-                  "    pm.test('A full page of results came back, not a handful', () =>",
-                  "      pm.expect(web.length, 'only ' + web.length + ' of 20 survived - over-filtering?').to.be.above(10));",
-                  "    pm.test('Every result carries url and title', () => {",
-                  "      const bad = web.filter(r => !r || !r.url || !r.title).map(r => (r || {}).url);",
-                  "      pm.expect(bad, 'results missing url/title: ' + JSON.stringify(bad.slice(0, 3))).to.have.lengthOf(0);",
-                  "    });",
-                  "    pm.test('description is always a string, and usually non-empty', () => {",
-                  "      // mappers.web sets description from SearXNG's content, which some engines",
-                  "      // leave empty (translation stubs, index pages), so empty is legitimate here -",
-                  "      // absent is not.",
-                  "      const absent = web.filter(r => typeof r.description !== 'string').map(r => r.url);",
-                  "      const empty = web.filter(r => r.description === '');",
-                  "      console.log((web.length - empty.length) + '/' + web.length + ' results have a description');",
-                  "      pm.expect(absent, 'results without a description field: ' + JSON.stringify(absent.slice(0, 3))).to.have.lengthOf(0);",
-                  "      pm.expect(empty, 'every result came back with a description').to.have.length.above(0);",
-                  "    });",
-                  "    pm.test('URLs are unique across the whole page', () => {",
-                  "      const urls = web.map(r => r.url);",
-                  "      pm.expect(new Set(urls).size, 'duplicate urls: ' + JSON.stringify(urls)).to.eql(urls.length);",
-                  "    });",
-                  "  });",
-                  "};",
-                  "poll();"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Twenty benign results, none dropped",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/v2/search",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v2",
-                "search"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"query\": \"federal reserve interest rates\",\n  \"limit\": 20,\n  \"safe\": true\n}"
-            },
-            "description": "The over-filtering guard at page size. Jev is asked about every one of the 20 results and must keep all of them - a filter that empties a finance query is a worse defect than one that lets something through, because nothing downstream notices. Cheaper than it looks: one noul question per result, and the answers are independent."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const URL = pm.variables.replaceIn('{{baseUrl}}/v2/search');",
-                  "const BODY = { query: 'federal reserve interest rates', limit: 20, safe: true };",
-                  "const deadline = Date.now() + 90000;",
-                  "const hasJev = (pm.variables.replaceIn('{{typesafeApiKey}}') || '').trim() !== '';",
-                  "let attempts = 0, web = [];",
-                  "const poll = () => {",
-                  "  attempts++;",
-                  "  pm.sendRequest({ url: URL, method: 'POST',",
-                  "                   header: { 'Content-Type': 'application/json' },",
-                  "                   body: JSON.stringify(BODY) }, (err, res) => {",
-                  "    if (err) {",
-                  "      if (Date.now() < deadline) return setTimeout(poll, 2000);",
-                  "      return pm.execution.skipRequest('search transport kept failing: ' + err);",
-                  "    }",
-                  "    const body = res.json();",
-                  "    web = (body.data || {}).web || [];",
-                  "    if (web.length === 0 && Date.now() < deadline) return setTimeout(poll, 2000);",
-                  "    if (web.length === 0) {",
-                  "      console.warn('no results after ' + attempts + ' attempt(s); skipping');",
-                  "      return pm.execution.skipRequest();",
-                  "    }",
-                  "    pm.test('Status code is 200 (after ' + attempts + ' attempt(s))',",
-                  "      () => pm.expect(res.code).to.eql(200));",
-                  "    pm.test('Response is successful', () => pm.expect(body.success).to.be.true);",
-                  "    pm.test('Nearly the whole page survived the filter', () => {",
-                  "      console.log(web.length + '/20 results survived (after ' + attempts + ' attempt(s))');",
-                  "      pm.expect(web.length).to.be.above(15);",
-                  "    });",
-                  "    // /v2/search returns no score and no marker that the filter ran, so what can be",
-                  "    // asserted here is only the count above - say whether Jev was in the loop so a",
-                  "    // pass is not read as more than it is.",
-                  "    console.log(hasJev",
-                  "      ? 'Jev scored all ' + web.length + ' results (typesafeApiKey present)'",
-                  "      : 'typesafeApiKey empty: Jev did not run, so only the provider chain was tested');",
-                  "  });",
-                  "};",
-                  "poll();"
-                ]
-              }
-            }
-          ]
         }
       ]
     },
@@ -1151,58 +544,6 @@
                   "raw": "{\n  \"query\": \"bitcoin price\",\n  \"limit\": 3,\n  \"sources\": [\"news\", \"images\"]\n}"
                 },
                 "description": "sources maps straight onto SearXNG categories: web -> SEARXNG_CATEGORIES, news -> SEARXNG_NEWS_CATEGORIES, images -> images. Two upstream calls in one request, each with its own engine pin (none, per categoryOf in search/v2/searxng.ts), and each answer reshaped by its own mapper - which is why news has snippet/date and images has imageUrl."
-              }
-            },
-            {
-              "name": "Legacy /v1/search (older mapper)",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
-                      "pm.test('Response is successful', () => pm.expect(pm.response.json().success).to.be.true);",
-                      "const results = pm.response.json().data || [];",
-                      "pm.test('data is a flat array', () => pm.expect(results).to.be.an('array'));",
-                      "pm.test('Results came back', () => pm.expect(results).to.have.length.above(0));",
-                      "pm.test('Every result has url, title and description', () => {",
-                      "  const bad = results.filter(r => !r || !r.url || !r.title || !r.description)",
-                      "    .map(r => (r || {}).url);",
-                      "  pm.expect(bad, 'results missing url/title/description: ' + JSON.stringify(bad.slice(0, 3))).to.have.lengthOf(0);",
-                      "});",
-                      "pm.test('No news or images key exists on this endpoint', () => {",
-                      "  const body = pm.response.json();",
-                      "  pm.expect(body.data.news).to.eql(undefined);",
-                      "  pm.expect(body.data.images).to.eql(undefined);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/v1/search",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "v1",
-                    "search"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"query\": \"python asyncio tutorial\",\n  \"limit\": 3\n}"
-                },
-                "description": "The same instance through the older provider file, apps/api/src/search/searxng.ts, which knows nothing of sources or safesearch: it always queries the general category, ignores the engine pin for anything else, and returns a flat array of {url, title, description}. Useful as the contrast that shows what the v2 mapper adds."
               }
             },
             {
@@ -1868,7 +1209,7 @@
     },
     {
       "name": "Scrape Formats and Async Batch",
-      "description": "Shape of the v2 output: several formats in one call, content-only vs whole-page, search without the Jev filter, and the async batch contract (submit returns an id, the next request polls the status URL).",
+      "description": "Shape of the v2 output: several formats in one call, content-only vs whole-page, search with safe search off, and the async batch contract (submit returns an id, the next request polls the status URL).",
       "item": [
         {
           "name": "Search without safe filter",
@@ -1909,7 +1250,7 @@
               }
             }
           ],
-          "description": "POST /v2/search without safe:true. Same endpoint as the Jev folder but with the filter off, so provider results pass through unjudged - the contrast that makes that folder meaningful."
+          "description": "POST /v2/search without safe:true, so SearXNG is asked with its default safesearch level rather than safesearch=2 (strict)."
         },
         {
           "name": "Scrape several formats at once",
