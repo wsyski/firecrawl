@@ -113,7 +113,7 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
       documentExtensionFromContentType(response.headers.get("content-type")) ??
       documentExtensionFromUrlPath(new URL(response.url).pathname);
 
-    const markdown = convertDocumentToMarkdown(
+    const markdown = await convertDocumentToMarkdown(
       new Uint8Array(buffer),
       extension ?? undefined,
     );
