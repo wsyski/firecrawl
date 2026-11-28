@@ -376,21 +376,27 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{bullAuthKey}}",
+                "type": "text"
+              }
+            ],
             "url": {
-              "raw": "{{baseUrl}}/admin/{{bullAuthKey}}/queues",
+              "raw": "{{baseUrl}}/admin/ops/queues",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "admin",
-                "{{bullAuthKey}}",
+                "ops",
                 "queues"
               ]
             },
             "description": "Set {{bullAuthKey}} in the environment to match BULL_AUTH_KEY in .env (not committed here \u2014 fill it in locally). Opens the Bull queue admin UI response."
           },
-          "description": "Queue admin UI, served straight from the api container. BULL_AUTH_KEY is a secret path segment rather than a credential, so a blank {{bullAuthKey}} gives 404, not an auth error. Pass it at runtime: --env-var bullAuthKey=<BULL_AUTH_KEY from .env>."
+          "description": "Queue admin UI, served straight from the api container. The key stays in the Authorization header, never in the URL. Pass it at runtime: --env-var bullAuthKey=<BULL_AUTH_KEY from .env>."
         }
       ]
     },

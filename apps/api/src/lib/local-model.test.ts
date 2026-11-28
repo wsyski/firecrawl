@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../config", () => ({
@@ -16,18 +17,34 @@ import { isLocalLlmUrl, localModelFetch } from "./local-model";
 const CHAT_URL = "http://llama-swap.test:8081/v1/chat/completions";
 const EMBEDDINGS_URL = "http://llama-swap.test:8081/v1/embeddings";
 
+const sentBodySchema = z.object({
+  model: z.unknown().optional(),
+  messages: z.unknown().optional(),
+  chat_template_kwargs: z
+    .object({ enable_thinking: z.unknown().optional() })
+    .optional(),
+  id_slot: z.unknown().optional(),
+});
+
 function stubFetch() {
-  const fetchMock = vi.fn(async (input: any, init?: any) => ({
-    ok: true,
-    json: async () => ({}),
-  }));
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) => ({
+      ok: true,
+      json: async () => ({}),
+    }),
+  );
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
-function sentBody(fetchMock: any) {
+function sentBody(fetchMock: ReturnType<typeof stubFetch>) {
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  return JSON.parse(fetchMock.mock.calls[0][1].body);
+  const body = fetchMock.mock.calls[0][1]?.body;
+  if (typeof body !== "string") {
+    throw new Error("Expected a string body");
+  }
+  const parsed: unknown = JSON.parse(body);
+  return sentBodySchema.parse(parsed);
 }
 
 async function chat(body: unknown) {
@@ -67,7 +84,7 @@ describe("localModelFetch", () => {
     const sent = sentBody(fetchMock);
     expect(sent.model).toBe("default");
     expect(sent.messages).toEqual([{ role: "user" }]);
-    expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
   });
 
   it("passes through non-chat bodies", async () => {
@@ -158,11 +175,21 @@ describe("localModelFetch", () => {
       config.LLM_LOCK_FILE = join(dir, "llm.lock");
       writeFileSync(config.LLM_LOCK_FILE, "");
       const fetchMock = stubFetch();
-      const err = await chat({ model: "default", messages: [] }).catch(e => e);
+      const err: unknown = await chat({
+        model: "default",
+        messages: [],
+      }).catch((error: unknown) => error);
       expect(err).toBeInstanceOf(TypeError);
+      if (!(err instanceof TypeError)) {
+        throw err;
+      }
       expect(err.message).toBe("fetch failed");
-      expect(err.cause.code).toBe("ECONNREFUSED");
-      expect(err.cause.message).toContain(config.LLM_LOCK_FILE);
+      const cause = err.cause;
+      if (!(cause instanceof Error)) {
+        throw cause;
+      }
+      expect("code" in cause ? cause.code : undefined).toBe("ECONNREFUSED");
+      expect(cause.message).toContain(config.LLM_LOCK_FILE);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 

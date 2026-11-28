@@ -23,6 +23,10 @@ import { config } from "../../config";
 
 const get = vi.mocked(axios.get);
 
+const respond = (data: unknown) => {
+  get.mockImplementation(async () => ({ data }));
+};
+
 function respondByCategory() {
   get.mockImplementation(async (_url: string, opts: any) => {
     const c = opts.params.categories;
@@ -105,8 +109,7 @@ describe("searxng_search source types", () => {
 
   it("does not invent a time_range for qdr:h", async () => {
     await searxng_search("q", { num_results: 5, type: "news", tbs: "qdr:h" });
-    const params = get.mock.calls[0][1]!.params as Record<string, unknown>;
-    expect(params.time_range).toBeUndefined();
+    expect(get.mock.calls[0][1]!.params).not.toHaveProperty("time_range");
   });
 
   it("SEARXNG_NEWS_CATEGORIES replaces the news category", async () => {
@@ -208,6 +211,19 @@ describe("searxng_search provenance", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it("reports a missing endpoint as skipped without throwing", async () => {
+    config.SEARXNG_ENDPOINT = undefined;
+    try {
+      const r = await searxng_search("q", { num_results: 5 });
+      expect(r.outcome).toBe("skipped");
+      expect(r.detail).toBe("SEARXNG_ENDPOINT is not set");
+      expect(r.results).toEqual({});
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      config.SEARXNG_ENDPOINT = "http://sx:3003";
+    }
+  });
+
   it("passes SearXNG's unresponsive engines through", async () => {
     get.mockResolvedValue({
       data: {
@@ -261,10 +277,6 @@ describe("searxng_search unknown categories and engine_data", () => {
   beforeEach(() => {
     get.mockReset();
   });
-
-  const respond = (data: any) => {
-    get.mockImplementation(async () => ({ data }));
-  };
 
   it("refuses rows for a category the instance does not have", async () => {
     // The instance answers 200 with its DEFAULT search: rows exist, but they

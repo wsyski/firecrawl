@@ -14,7 +14,8 @@ infrastructure, and toolchain quirks.
   `index.test.ts`) routes search through the local SearXNG and adds `.provenance` to results; the provider
   registry itself is upstream's `apps/api/src/search/providers.ts`.
 - Upstream merges are most likely to conflict in the fork-only files above, plus `config.ts`,
-  `search/providers.ts`, `controllers/v2/types.ts`, `docker-compose.yaml`, and the README fork section.
+  `search/providers.ts`, `search/execute.ts`, `controllers/v2/{search,types}.ts`,
+  `lib/entities.ts`, `__tests__/snips/lib.ts`, `docker-compose.yaml`, and the README fork section.
 - **Agent skill:** `skills/firecrawl/` is the source of truth for the `/firecrawl` skill in the user
   hub (`~/.agents/skills/firecrawl`). It documents only what this instance does. After editing it, run
   `bin/deploy-skills.sh --apply`; `bin/deploy-skills.sh --check` fails on drift, and with no flag the
@@ -55,7 +56,7 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:3002/health/liveness   # expe
 
 ## Toolchain gotchas
 
-All commands run from `apps/api/`. `pnpm` is not on `PATH` — use `corepack pnpm …` (pins pnpm@11.4.0).
+All API package commands run from `apps/api/`. Use `corepack pnpm …` to honor the pinned pnpm@11.4.0.
 
 - If `pnpm exec` aborts on a dependency re-check, call the pinned binaries directly instead:
   ```bash
@@ -67,14 +68,15 @@ All commands run from `apps/api/`. `pnpm` is not on `PATH` — use `corepack pnp
 - Two TypeScript versions: `pnpm build` resolves `typescript` (= `@typescript/typescript6@6.0.2`), the
   `tsc-watch` scripts use `node_modules/typescript-7` (7.0.2). Never reference a global `tsc`.
 - `@mendable/firecrawl-rs` (Rust) builds during install; without it every importing module fails to
-  typecheck. The harness rebuilds `sharedLibs/go-html-to-md`, so Go is required too.
+  typecheck. Its shared core now lives in `apps/api/native/crates/firecrawl-core/` and the pinned
+  toolchain is Rust 1.99.0. The harness rebuilds `sharedLibs/go-html-to-md`, so Go is required too.
 
 ## API test-driven workflow
 
 1. Write or update end-to-end tests (called `snips`) that assert your win conditions. Snips live in
    `apps/api/src/__tests__/snips/v2/`.
    - 1 happy path (more per distinct code path); 1+ failure path(s).
-   - Helpers (`scrape`, `crawl`, `search`, `idmux`, `Identity`, ...) and `scrapeTimeout` (90s) come from
+   - Helpers (`scrape`, `crawl`, `search`, `idmux`, `Identity`, ...) and `scrapeTimeout` (600s) come from
      `./lib` (v2) or `../lib`.
    - Gate external-service tests with `describeIf`/`itIf`/`concurrentIf` and the constants from `lib.ts`:
      `describeIf(TEST_PRODUCTION)` for fire-engine, `describeIf(HAS_AI)` for AI features,
@@ -115,7 +117,7 @@ Details: [DESIGN.md](DESIGN.md#postman-integration-suite).
 
 ## Pre-commit / lint
 
-The husky hook runs `knip` then `lint-staged` (prettier): `cd apps/api && corepack pnpm knip --cache && corepack pnpm lint-staged`.
+The husky hook runs `knip` then `lint-staged` (oxfmt): `cd apps/api && corepack pnpm knip --cache && corepack pnpm lint-staged`.
 Never bypass knip with `--no-verify`; fix unused exports/files it reports, even pre-existing ones.
 
 ## Key paths
@@ -130,7 +132,7 @@ Never bypass knip with `--no-verify`; fix unused exports/files it reports, even 
 | Fork LLM transport | `apps/api/src/lib/{local-model,generic-ai}.ts` |
 | Postman suite | `postman/run.sh`, `postman/firecrawl-integration-test.postman_collection.json` |
 | Unit-layer test runner | `bin/tests.sh` |
-| Vitest / Knip / Prettier / TS config | `apps/api/{vitest.config.ts,knip.config.ts,.prettierrc,tsconfig.json}` |
+| Vitest / Knip / oxfmt / TS config | `apps/api/{vitest.config.ts,knip.config.ts,.oxfmtrc.json,tsconfig.json}` |
 | Design notes / self-host docs | `DESIGN.md`, `SELF_HOST.md` |
 
 `firecrawl-cli/`, `firecrawl-skills/`, `firecrawl-workflows/`, `firecrawl-cli-skills/` are upstream
@@ -141,7 +143,7 @@ README-only pointers to separate catalogs — no code. `skills/` holds the fork'
 
 - No docstrings or comment blocks by default; comments only where the *why* is non-obvious.
 - TS: `strictNullChecks` on, `strict`/`noImplicitAny` off, `moduleResolution: "NodeNext"` (target ES2022).
-- Import shared response types from `../../lib/entities`, not from controllers. Prettier: 2-space,
+- Import shared response types from `../../lib/entities`, not from controllers. oxfmt: 2-space,
   semicolons, double quotes, printWidth 80; run `corepack pnpm format` if unsure.
 
 ## Obsidian vault

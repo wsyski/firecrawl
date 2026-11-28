@@ -16,7 +16,7 @@
 > `wsyski/firecrawl` — upstream Firecrawl, self-hosted with Docker Compose, with the LLM features
 > (JSON extraction, summaries) served by a local [llama.cpp](https://github.com/ggml-org/llama.cpp)
 > `llama-server` behind [llama-swap](https://github.com/mostlygeek/llama-swap) instead of a cloud API.
-> Everything below is fork-only; the rest of this README is upstream's.
+> The deployment-specific behavior below is fork-only; the rest of this README is upstream's.
 
 ### Non-standard features
 
@@ -92,16 +92,19 @@ single-file bind mount would not follow the file being created and deleted).
 
 ### Setup
 
-`.env` at the repo root (not committed):
+`.env` at the repo root is tracked shared config; `.env.prod` holds the credentials and wins:
 
 ```bash
+# .env (tracked, no credentials)
 OPENAI_BASE_URL=http://192.168.1.100:8081/v1   # host LAN IP; host.docker.internal is not reachable on this host
-OPENAI_API_KEY=<llama-swap apiKeys key>       # sent on chat calls
 MODEL_NAME=current                              # llama-swap `warm` selector (see Resident model)
-LLM_DISABLE_THINKING=true
+LLM_DISABLE_THINKING=false                      # enable only if reasoning crowds out content
 LLM_SLOT_ID=1
 LLM_LOCK_FILE=/llm-lock/llm.lock
 LOGGING_LEVEL=info                             # the default "debug" dumps every extraction
+
+# .env.prod (gitignored credentials)
+OPENAI_API_KEY=<llama-swap apiKeys key>       # sent on chat calls
 ```
 
 The model server must listen on all interfaces, not only localhost, or the containers cannot reach it.
@@ -376,7 +379,17 @@ the old text. `--check` skips cleanly when there is no hub, so CI is unaffected.
 `git fetch upstream && git merge upstream/main`, then run the unit tests above (`bin/tests.sh`), rebuild the
 `api` image (`bin/deploy-docker.sh --apply`) and repeat the JSON extraction example. Conflicts, if any, are in
 `local-model.ts`, `generic-ai.ts`, `search/execute.ts`, `search/providers.ts`, `search/v2/*`, `config.ts`,
-`controllers/v2/types.ts`, `docker-compose.yaml` and this section of the README.
+`controllers/v2/{search,types}.ts`, `lib/entities.ts`, `__tests__/snips/lib.ts`, `docker-compose.yaml` and this
+section of the README. The API uses oxfmt/oxlint; run `corepack pnpm format` and `corepack pnpm lint` from
+`apps/api/` after resolving them.
+
+The 2026-11-28 merge (upstream tip `73aea360c`) carries several fixes worth knowing: admin routes no
+longer accept the key in the URL unless `BULL_AUTH_KEY_PATH_ROUTES=true` (Postman now uses
+`Authorization: Bearer` on `/admin/ops/queues`), fetches fail closed when the connected socket cannot be
+verified, DuckDuckGo keeps page-one results if a later page is rate-limited, empty LLM-cleaned content no
+longer produces a validation
+warning, and malformed OMCE/`srcset` input can no longer panic the native HTML transformer. The API runtime
+image also excludes `native/target` and verifies the native binding loads.
 
 ---
 

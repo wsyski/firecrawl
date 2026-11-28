@@ -1,4 +1,4 @@
-import { Document, FormatObject } from "../controllers/v2/types";
+import type { Document, FormatObject } from "../controllers/v2/types";
 
 export type FormatType = FormatObject["type"];
 
@@ -10,7 +10,7 @@ export type FormatType = FormatObject["type"];
 // "Absent" means null as well as undefined: a failed extraction assigns
 // `document.json = extractedData ?? null` on purpose (see performLLMExtract),
 // which is the local model's failure shape and the case this field exists for.
-const FORMAT_FIELDS: Record<FormatType, (keyof Document)[]> = {
+const FORMAT_FIELDS: Record<FormatType, Array<keyof Document>> = {
   markdown: ["markdown"],
   html: ["html"],
   rawHtml: ["rawHtml"],
@@ -27,20 +27,22 @@ const FORMAT_FIELDS: Record<FormatType, (keyof Document)[]> = {
 };
 
 export function findDroppedFormats(
-  formats: FormatObject[] | undefined,
+  formats: Array<FormatObject> | undefined,
   document: Document,
-): FormatType[] {
+): Array<FormatType> {
   const dropped = (formats ?? [])
     .map(format => format.type)
     .filter(type =>
-      FORMAT_FIELDS[type].every(field => document[field] == null),
+      FORMAT_FIELDS[type].every(
+        field => document[field] === null || document[field] === undefined,
+      ),
     );
   return [...new Set(dropped)];
 }
 
 export function addDroppedFormats(
   document: Document,
-  ...formats: FormatType[]
+  ...formats: Array<FormatType>
 ): void {
   const merged = new Set([...(document.droppedFormats ?? []), ...formats]);
   if (merged.size > 0) {

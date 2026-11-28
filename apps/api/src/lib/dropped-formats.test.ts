@@ -1,8 +1,10 @@
-import { Document, FormatObject } from "../controllers/v2/types";
+import type { Document } from "../controllers/v2/types";
 import { addDroppedFormats, findDroppedFormats } from "./dropped-formats";
 
-const doc = (fields: Partial<Document> = {}): Document =>
-  ({ metadata: { statusCode: 200 }, ...fields }) as Document;
+const doc = (fields: Partial<Document> = {}): Document => ({
+  ...fields,
+  metadata: fields.metadata ?? { statusCode: 200, proxyUsed: "basic" },
+});
 
 describe("findDroppedFormats", () => {
   it("reports nothing when every requested format is present", () => {
@@ -37,7 +39,7 @@ describe("findDroppedFormats", () => {
             type: "json",
             schema: undefined,
             prompt: undefined,
-          } as FormatObject,
+          },
         ],
         doc({ extract: { a: 1 } }),
       ),
@@ -47,13 +49,13 @@ describe("findDroppedFormats", () => {
   it("treats question and query as the same answer field", () => {
     expect(
       findDroppedFormats(
-        [{ type: "question", question: "q" } as FormatObject],
+        [{ type: "question", question: "q" }],
         doc({ answer: "a" }),
       ),
     ).toEqual([]);
     expect(
       findDroppedFormats(
-        [{ type: "query", prompt: "q", mode: "freeform" } as FormatObject],
+        [{ type: "query", prompt: "q", mode: "freeform" }],
         doc(),
       ),
     ).toEqual(["query"]);
@@ -67,8 +69,8 @@ describe("findDroppedFormats", () => {
             type: "json",
             schema: undefined,
             prompt: undefined,
-          } as FormatObject,
-          { type: "json", schema: undefined, prompt: "p" } as FormatObject,
+          },
+          { type: "json", schema: undefined, prompt: "p" },
         ],
         doc(),
       ),
@@ -90,7 +92,7 @@ describe("findDroppedFormats", () => {
             type: "json",
             schema: undefined,
             prompt: undefined,
-          } as FormatObject,
+          },
         ],
         doc({ json: null }),
       ),
@@ -102,7 +104,7 @@ describe("findDroppedFormats", () => {
             type: "json",
             schema: undefined,
             prompt: undefined,
-          } as FormatObject,
+          },
         ],
         doc({ json: { title: "x" } }),
       ),

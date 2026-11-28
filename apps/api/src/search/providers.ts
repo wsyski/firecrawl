@@ -1,18 +1,16 @@
 import { config } from "../config";
 import type { SearchV2Response, WebSearchResult } from "../lib/entities";
-import {
-  coreSearchProviderSpecs,
-  type SearchProvider,
-  type SearchProviderName,
-  type SearchQuery,
+import { coreSearchProviderSpecs } from "../service/search-providers";
+import type {
+  SearchProvider,
+  SearchProviderName,
+  SearchQuery,
 } from "../service/search-providers";
 import { matchesDomains } from "./operators";
 import { searxng_search as searxng_search_legacy } from "./searxng";
 import { ddgSearch } from "./v2/ddgsearch";
-import {
-  searxng_search as searxng_search_v2,
-  type SearxngSearchResult,
-} from "./v2/searxng";
+import { searxng_search as searxng_search_v2 } from "./v2/searxng";
+import type { SearxngSearchResult } from "./v2/searxng";
 
 // SearXNG with what the attempt actually did, for the provenance the v2 search
 // chain reports. The registered provider below discards the detail.
@@ -20,7 +18,7 @@ export async function searxngSearchDetailed(
   query: SearchQuery,
   searxngCategory?: string,
 ): Promise<{ response: SearchV2Response | null; detail: SearxngSearchResult }> {
-  const detail = await searxng_search_v2(query.query, {
+  const options: Parameters<typeof searxng_search_v2>[1] = {
     num_results: query.numResults,
     tbs: query.tbs,
     filter: query.filter,
@@ -30,12 +28,17 @@ export async function searxngSearchDetailed(
     safe: query.safe,
     type: query.type,
     searxngCategory,
-    ...(query.page !== undefined ? { page: query.page } : {}),
-  });
+  };
+  if (query.page !== undefined) {
+    options.page = query.page;
+  }
+  const detail = await searxng_search_v2(query.query, options);
   // SearXNG receives domain constraints only as site: operators in the
   // query, which it may not strictly enforce, so filter results here.
   const results: SearchV2Response = { ...detail.results };
-  if (results.web) results.web = filterWebByDomains(results, query);
+  if (results.web) {
+    results.web = filterWebByDomains(results, query);
+  }
   const hasAny = Boolean(
     results.web?.length || results.news?.length || results.images?.length,
   );
@@ -45,7 +48,7 @@ export async function searxngSearchDetailed(
 function filterWebByDomains(
   results: SearchV2Response,
   query: SearchQuery,
-): WebSearchResult[] {
+): Array<WebSearchResult> {
   return (results.web ?? []).filter(result =>
     matchesDomains(result.url, query.includeDomains, query.excludeDomains),
   );
@@ -60,15 +63,18 @@ const providerImplementations: Record<
     async search(query) {
       query.logger?.info("Using searxng search");
       if (query.legacy) {
-        const results = await searxng_search_legacy(query.query, {
+        const legacyOptions: Parameters<typeof searxng_search_legacy>[1] = {
           num_results: query.numResults,
           tbs: query.tbs,
           filter: query.filter,
           lang: query.lang,
           country: query.country,
           location: query.location,
-          ...(query.page !== undefined ? { page: query.page } : {}),
-        });
+        };
+        if (query.page !== undefined) {
+          legacyOptions.page = query.page;
+        }
+        const results = await searxng_search_legacy(query.query, legacyOptions);
         return results.length > 0 ? { web: results } : null;
       }
 
@@ -96,15 +102,23 @@ const providerImplementations: Record<
 };
 
 /** Built-in search providers registered by `coreParts()`. */
-export const coreSearchProviders: readonly SearchProvider[] = Object.freeze(
+export const coreSearchProviders: ReadonlyArray<SearchProvider> = Object.freeze(
   coreSearchProviderSpecs.map(spec => {
     const impl = providerImplementations[spec.name];
-    return Object.freeze({
-      name: spec.name,
-      priority: spec.priority,
-      ...(spec.supportsUsOnly ? { supportsUsOnly: true } : {}),
-      enabled: impl.enabled,
-      search: impl.search,
-    });
+    const entry: SearchProvider = spec.supportsUsOnly
+      ? {
+          name: spec.name,
+          priority: spec.priority,
+          supportsUsOnly: true,
+          enabled: impl.enabled,
+          search: impl.search,
+        }
+      : {
+          name: spec.name,
+          priority: spec.priority,
+          enabled: impl.enabled,
+          search: impl.search,
+        };
+    return Object.freeze(entry);
   }),
 );

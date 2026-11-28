@@ -7,7 +7,7 @@ Firecrawl is a web scraper API. The directory is a monorepo:
 - `apps/api` — the API and worker code (everything below concerns this app unless stated)
 - `apps/*-sdk` — the language SDKs
 - `sharedLibs/go-html-to-md` — Go HTML→Markdown converter, built by the harness
-- `apps/api/native/` — `@mendable/firecrawl-rs`, a Rust addon exposed as a workspace package
+- `apps/api/native/` — `@mendable/firecrawl-rs`, a Rust addon exposed as a workspace package; its shared core is `crates/firecrawl-core/`
 
 ## Test infrastructure
 
@@ -306,7 +306,7 @@ untracked `.prod` copy carries `bullAuthKey` and `openApiKey` and is the **defau
 local run exercises the same values the Postman workspace sees. `FIRECRAWL_POSTMAN_ENV` forces the keyless
 copy, in which Bull Board / Open API model listing fail.
 
-Preflight stops on a missing `OPENAI_API_KEY`, `BULL_AUTH_KEY` or `OPENAI_BASE_URL`. It execs `newman` with secrets on the command line.
+Preflight stops on a missing `OPENAI_API_KEY`, `BULL_AUTH_KEY` or `OPENAI_BASE_URL`. It execs `newman` with secrets on the command line. The Bull Board request uses `/admin/ops/queues` with `Authorization: Bearer <BULL_AUTH_KEY>`; the older `/admin/<key>/...` routes are disabled unless `BULL_AUTH_KEY_PATH_ROUTES=true`.
 
 ## Agent skill
 
@@ -329,18 +329,19 @@ stamp a generated block into the hub copy and `--check` would report drift perma
 ## Toolchain and environment quirks
 
 - **Two TypeScript versions pinned.** `pnpm build` resolves `typescript` (aliased to `@typescript/typescript6@6.0.2`); the dev `tsc-watch` scripts use `./node_modules/typescript-7/bin/tsc` (TS 7.0.2). Don't install or reference a global `typescript` — both must resolve to the workspace-pinned versions.
-- **Native Rust addon.** `@mendable/firecrawl-rs` builds during `pnpm install` and needs a Rust toolchain. Without it, native scraping features are skipped — and every module importing it fails to typecheck, which is the usual explanation for a burst of `Cannot find module '@mendable/firecrawl-rs'` errors.
+- **Formatting and linting.** The API uses oxfmt (`format`, `format:check`) and oxlint (`lint`) with `.oxfmtrc.json` and `oxlint.config.ts`; lint-staged runs oxfmt. Prettier is no longer the API formatter.
+- **Native Rust addon.** `@mendable/firecrawl-rs` builds during `pnpm install` and needs the pinned Rust 1.99.0 toolchain (`apps/api/native/rust-toolchain.toml`). The shared implementation lives in `apps/api/native/crates/firecrawl-core/`; the runtime image copies only the addon files, excludes `native/target`, and checks that `transformHtml` loads. The workspace denies panic/unwrap/indexing in Clippy and forbids unsafe code; `deny.toml` records two accepted RustSec advisories. Without the addon, native scraping features are skipped — and every module importing it fails to typecheck, which is the usual explanation for a burst of `Cannot find module '@mendable/firecrawl-rs'` errors.
 - **Go module.** `sharedLibs/go-html-to-md` is rebuilt by the harness on every run (`go mod tidy` + `go build`); a Go toolchain is required.
 - **`undici` pinned** to `7.30.1` — as a direct dependency in `apps/api/package.json` *and* re-pinned in the `overrides` block of `apps/api/pnpm-workspace.yaml`. Don't upgrade it through normal means.
-- **pnpm workspace.** No root `package.json`; each app has its own. Install from the repo root.
+- **pnpm workspace.** No root `package.json`; each app has its own. Install from `apps/api/`.
 - **FoundationDB backend.** Optional queue backend (`NUQ_BACKEND=fdb`); Postgres is the default and FDB is ignored.
 
 ### When `pnpm exec` fails on install
 
-`pnpm exec` runs a dependency check first and aborts the command if the install fails — currently the case
-in this checkout, where `foundationdb`'s node-gyp build errors out and leaves the native addon unbuilt.
-`verifyDepsBeforeRun: false` in `apps/api/pnpm-workspace.yaml` keeps that from recurring once deps are in
-place. Call the pinned binaries directly to work around it:
+`pnpm exec` runs a dependency check first and aborts the command if the install fails. In this checkout the
+native addon's install script cannot run when the pinned Rust toolchain is unavailable, even though the
+JavaScript dependencies were installed. `verifyDepsBeforeRun: false` in `apps/api/pnpm-workspace.yaml`
+keeps that check from recurring once deps are in place. Call the pinned binaries directly to work around it:
 
 ```bash
 node node_modules/typescript-7/bin/tsc --noEmit
@@ -364,5 +365,6 @@ node src/cnoke/cnoke.js -p . -d src/koffi --prebuild
 The `foundationdb` addon itself needs no rebuild: `prebuilds/linux-x64/node.napi.node` is shipped and loads once
 `libfdb_c.so` is on `LD_LIBRARY_PATH` (see [Running the unit layer](#running-the-unit-layer)).
 
-The Docker image builds fine regardless; the harness and the full snip suite do not run until the install is
-fixed.
+A failed native install does not prevent the JavaScript dependencies from being installed or the pinned
+Vitest/TypeScript binaries from running against an existing addon. Docker builds the native addon in its own
+Rust toolchain and remains the authoritative check after native source changes.

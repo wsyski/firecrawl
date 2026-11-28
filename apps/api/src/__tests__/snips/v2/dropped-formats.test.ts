@@ -5,7 +5,8 @@ import {
   scrapeTimeout,
   TEST_SELF_HOST,
 } from "../lib";
-import { scrape, scrapeRaw, Identity, idmux } from "./lib";
+import type { Identity } from "./lib";
+import { scrape, scrapeRaw, idmux } from "./lib";
 
 let identity: Identity;
 
@@ -13,9 +14,9 @@ beforeAll(async () => {
   identity = await idmux({
     name: "dropped-formats",
     concurrency: 10,
-    credits: 1000000,
+    credits: 1_000_000,
   });
-}, 10000);
+}, 10_000);
 
 describe("dropped formats", () => {
   it(
@@ -66,7 +67,7 @@ describeIf(TEST_SELF_HOST)("unknown formats", () => {
         {
           url: "https://firecrawl.dev",
           formats: ["markdown", "notaformat"],
-        } as any,
+        },
         identity,
       );
       expect(raw.statusCode).not.toBe(200);

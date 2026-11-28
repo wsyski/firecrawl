@@ -123,7 +123,7 @@ jobs:
   publish:
     name: Publish to crates.io
     needs: [build, release-summary]
-    if: needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    if: github.repository == 'firecrawl/firecrawl' && needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release
     concurrency:

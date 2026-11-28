@@ -1,4 +1,4 @@
-import { SearchResultType } from "../../lib/entities";
+import type { SearchResultType } from "../../lib/entities";
 
 // The registered search provider names (searxng, duckduckgo, or an
 // extension's own), so any provider can appear in an attempt.
@@ -26,20 +26,20 @@ export interface SearchProviderAttempt {
   /** Why a provider was skipped, or how it failed. */
   detail?: string;
   /** Only SearXNG reports these, and only for the attempts it made. */
-  unresponsiveEngines?: UnresponsiveEngine[];
+  unresponsiveEngines?: Array<UnresponsiveEngine>;
   /**
    * Engine pins SearXNG did not recognise and silently ignored, from its
    * `unknown_engines` field. An ignored pin means the query ran against the
    * category's whole engine set instead, which is otherwise invisible.
    */
-  unknownEngines?: string[];
+  unknownEngines?: Array<string>;
   /**
    * Category names SearXNG did not recognise, from its `unknown_categories`
    * field. Worse than an ignored pin: an unknown category selects no engine at
    * all, so the instance runs its DEFAULT search and the rows come from
    * engines the caller never asked for.
    */
-  unknownCategories?: string[];
+  unknownCategories?: Array<string>;
   /**
    * SearXNG's `engine_data`: whatever an engine chose to report about its own
    * response, as `engine -> { key: value }`. The instance's `sii` publishes
@@ -49,11 +49,13 @@ export interface SearchProviderAttempt {
   engineData?: Record<string, Record<string, string>>;
 }
 
+type EngineData = NonNullable<SearchProviderAttempt["engineData"]>;
+
 export interface SearchProvenance {
   /** The provider whose results were returned, absent when none had any. */
   provider?: SearchProviderName;
   /** Every provider in chain order, so a silent fallthrough is visible. */
-  attempts: SearchProviderAttempt[];
+  attempts: Array<SearchProviderAttempt>;
   /** The SearXNG category actually used, per requested source. */
   searxngCategories?: Partial<Record<SearchResultType, string>>;
 }
@@ -66,34 +68,49 @@ export interface SearchProvenance {
  */
 export function normalizeUnresponsiveEngines(
   raw: unknown,
-): UnresponsiveEngine[] {
-  if (!Array.isArray(raw)) return [];
-  const out: UnresponsiveEngine[] = [];
+): Array<UnresponsiveEngine> {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: Array<UnresponsiveEngine> = [];
   for (const entry of raw) {
     if (typeof entry === "string") {
-      if (entry) out.push({ engine: entry });
-      continue;
-    }
-    if (Array.isArray(entry)) {
-      const [engine, reason] = entry;
-      if (typeof engine === "string" && engine) {
-        out.push({
-          engine,
-          ...(typeof reason === "string" && reason ? { reason } : {}),
-        });
+      if (entry) {
+        out.push({ engine: entry });
       }
       continue;
     }
-    if (entry && typeof entry === "object") {
-      const e = entry as Record<string, unknown>;
-      const engine = [e.engine, e.name].find(
-        (v): v is string => typeof v === "string" && v.length > 0,
-      );
-      if (!engine) continue;
-      const reason = [e.reason, e.error, e.message].find(
-        (v): v is string => typeof v === "string" && v.length > 0,
-      );
-      out.push({ engine, ...(reason ? { reason } : {}) });
+    if (Array.isArray(entry)) {
+      const engine: unknown = entry[0];
+      const reason: unknown = entry[1];
+      if (typeof engine === "string" && engine) {
+        const normalized: UnresponsiveEngine = { engine };
+        if (typeof reason === "string" && reason) {
+          normalized.reason = reason;
+        }
+        out.push(normalized);
+      }
+      continue;
+    }
+    const objectEntry: unknown = entry;
+    if (objectEntry && typeof objectEntry === "object") {
+      const engine = [
+        "engine" in objectEntry ? objectEntry.engine : undefined,
+        "name" in objectEntry ? objectEntry.name : undefined,
+      ].find((v): v is string => typeof v === "string" && v.length > 0);
+      if (!engine) {
+        continue;
+      }
+      const reason = [
+        "reason" in objectEntry ? objectEntry.reason : undefined,
+        "error" in objectEntry ? objectEntry.error : undefined,
+        "message" in objectEntry ? objectEntry.message : undefined,
+      ].find((v): v is string => typeof v === "string" && v.length > 0);
+      const normalized: UnresponsiveEngine = { engine };
+      if (reason) {
+        normalized.reason = reason;
+      }
+      out.push(normalized);
     }
   }
   return dedupeUnresponsiveEngines(out);
@@ -101,12 +118,14 @@ export function normalizeUnresponsiveEngines(
 
 /** The same engine can fail on several pages or several categories. */
 export function dedupeUnresponsiveEngines(
-  engines: UnresponsiveEngine[],
-): UnresponsiveEngine[] {
+  engines: Array<UnresponsiveEngine>,
+): Array<UnresponsiveEngine> {
   const byKey = new Map<string, UnresponsiveEngine>();
   for (const engine of engines) {
     const key = `${engine.engine}\u0000${engine.reason ?? ""}`;
-    if (!byKey.has(key)) byKey.set(key, engine);
+    if (!byKey.has(key)) {
+      byKey.set(key, engine);
+    }
   }
   return [...byKey.values()];
 }
@@ -117,8 +136,10 @@ export function dedupeUnresponsiveEngines(
  * of the instance added the field, so an older or different instance simply
  * omits it.
  */
-function normalizeStringList(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+function normalizeStringList(raw: unknown): Array<string> {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
   return [
     ...new Set(
       raw.filter((v): v is string => typeof v === "string" && v.length > 0),
@@ -136,31 +157,38 @@ export const normalizeUnknownCategories = normalizeStringList;
  * `get_json_response` change omits the field entirely, and an engine is free
  * to put anything in its own bucket.
  */
-export function normalizeEngineData(
-  raw: unknown,
-): Record<string, Record<string, string>> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, Record<string, string>> = {};
-  for (const [engine, bucket] of Object.entries(
-    raw as Record<string, unknown>,
-  )) {
+export function normalizeEngineData(raw: unknown): EngineData {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const out: EngineData = {};
+  for (const entry of Object.entries(raw)) {
+    const engine = entry[0];
+    const bucket: unknown = entry[1];
     if (
       !engine ||
       !bucket ||
       typeof bucket !== "object" ||
       Array.isArray(bucket)
-    )
+    ) {
       continue;
-    const kv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(
-      bucket as Record<string, unknown>,
-    )) {
-      if (!key) continue;
-      if (typeof value === "string") kv[key] = value;
-      else if (typeof value === "number" || typeof value === "boolean")
-        kv[key] = String(value);
     }
-    if (Object.keys(kv).length > 0) out[engine] = kv;
+    const kv: Record<string, string> = {};
+    for (const bucketEntry of Object.entries(bucket)) {
+      const key = bucketEntry[0];
+      const value: unknown = bucketEntry[1];
+      if (!key) {
+        continue;
+      }
+      if (typeof value === "string") {
+        kv[key] = value;
+      } else if (typeof value === "number" || typeof value === "boolean") {
+        kv[key] = String(value);
+      }
+    }
+    if (Object.keys(kv).length > 0) {
+      out[engine] = kv;
+    }
   }
   return out;
 }

@@ -6,12 +6,12 @@ import { createOllama } from "ollama-ai-provider-v2";
 import { isLocalLlmUrl, localModelFetch } from "./local-model";
 import { withUsageTelemetry } from "./ai-usage-telemetry";
 import { UsOnlyUnavailableError } from "../scraper/scrapeURL/error";
-import {
-  service,
-  type LlmModel,
-  type LlmModelOptions,
-  type LlmProvider,
-  type LlmProviderName,
+import { service } from "../service";
+import type {
+  LlmModel,
+  LlmModelOptions,
+  LlmProvider,
+  LlmProviderName,
 } from "../service";
 
 function once<T>(create: () => T): () => T {
@@ -26,17 +26,18 @@ function once<T>(create: () => T): () => T {
   };
 }
 
-const getOpenAIClient = once(() =>
-  createOpenAI({
+const getOpenAIClient = once(() => {
+  const options: Parameters<typeof createOpenAI>[0] = {
     apiKey: config.OPENAI_API_KEY,
     baseURL: config.OPENAI_BASE_URL,
-    // a local base URL is llama-swap: add the llama.cpp fields; a cloud one
-    // gets the request (and MODEL_NAME) exactly as the SDK built it
-    ...(isLocalLlmUrl(config.OPENAI_BASE_URL)
-      ? { fetch: localModelFetch }
-      : {}),
-  }),
-);
+  };
+  // a local base URL is llama-swap: add the llama.cpp fields; a cloud one
+  // gets the request (and MODEL_NAME) exactly as the SDK built it
+  if (isLocalLlmUrl(config.OPENAI_BASE_URL)) {
+    options.fetch = localModelFetch;
+  }
+  return createOpenAI(options);
+});
 
 const getOllamaClient = once(() =>
   createOllama({
@@ -51,7 +52,7 @@ function usOnlyUnavailable(feature = "The model this request needs") {
 }
 
 /** Built-in LLM providers registered by `coreParts()`. */
-export const coreLlmProviders: readonly LlmProvider[] = Object.freeze([
+export const coreLlmProviders: ReadonlyArray<LlmProvider> = Object.freeze([
   {
     name: "openai",
     enabled: () =>

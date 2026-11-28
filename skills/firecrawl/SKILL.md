@@ -28,6 +28,11 @@ and `safe` notes below — and re-checked on the rebuilt container: health, scra
 `droppedFormats`, search (SearXNG answering, `.provenance` intact, category pinning and the
 unknown-category refusal). Crawl, batch and parse carry over from the 2026-10-11 pass.
 
+The 2026-11-28 source merge (upstream tip `73aea360c`) adds native panic protection, fail-closed
+fetches, partial DuckDuckGo results on later-page rate limits, and bearer-only admin routes by
+default. Rebuild the API before relying on those; the live checks above describe the previous
+container.
+
 ## `fc` (preferred)
 
 ```bash
@@ -196,10 +201,10 @@ HTML and PDF verified.
 ## Test suite (operator)
 
 - Unit layer: `bin/tests.sh` from the repo root (it calls the pinned vitest, starts a throwaway
-  redis, and removes it on exit). Current run (2026-11-26, merge `4e44b78db`): 115 files pass,
-  5 skip, 0 fail — 1464 tests pass, 45 skip. The drop from the 2026-11-18 figures (354 files,
-  5307 tests) is upstream deleting v1 and the branding suites in that merge, not tests vanishing
-  from a broken run.
+  redis, and removes it on exit). Current run (2026-11-28, upstream tip `73aea360c`): 115 files pass,
+  5 skip, 0 fail — 1466 tests pass, 45 skip. The drop from the 2026-11-18 figures (354 files,
+  5307 tests) is upstream deleting v1 and the branding suites, not tests vanishing from a broken
+  run.
 - Snips: `cd apps/api && corepack pnpm harness pnpm test:snips` with
   `TEST_SUITE_SELF_HOSTED=true`, `TEST_SUITE_WEBSITE=http://127.0.0.1:4321` and
   `ALLOW_LOCAL_WEBHOOKS=true`. The harness owns the API/workers; do not run the snips against the
@@ -212,8 +217,10 @@ HTML and PDF verified.
   now forwards the variable, defaulting to `false`.
 - Postman: `./postman/run.sh` covers the SearXNG provider directly and through `/v2/search`
   (provenance, category pinning, unknown-category refusal), plus a direct key check for
-  `OPENAI_API_KEY` (chat straight to llama-swap) and `BULL_AUTH_KEY` (Bull Board) so a wrong key
-  fails the run. The Jev folder and its `TYPESAFE_API_KEY` check went with the safe-search removal.
+  `OPENAI_API_KEY` (chat straight to llama-swap) and `BULL_AUTH_KEY` (Bull Board at
+  `/admin/ops/queues` with `Authorization: Bearer`) so a wrong key fails the run. The old
+  `/admin/<key>/...` routes are off unless `BULL_AUTH_KEY_PATH_ROUTES=true`. The Jev folder and
+  its `TYPESAFE_API_KEY` check went with the safe-search removal.
 
 ## Not available here
 

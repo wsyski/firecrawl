@@ -21,6 +21,7 @@ permissions: {}
 jobs:
   build:
     name: Build and package
+    if: github.repository == 'firecrawl/firecrawl'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -71,7 +72,7 @@ jobs:
         if: steps.gate.outputs.publish == 'true'
         uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
 
-      # A published crate cannot reach apps/api/native/src, so it carries a copy.
+      # A published crate cannot reach apps/api/native/crates/firecrawl-core, so it carries a copy.
       - name: Copy the shared cleaning code into the crate
         if: steps.gate.outputs.publish == 'true'
         working-directory: ./apps/local
@@ -105,7 +106,7 @@ jobs:
   supersede:
     name: Supersede unapproved runs
     needs: build
-    if: needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    if: github.repository == 'firecrawl/firecrawl' && needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -123,7 +124,7 @@ jobs:
   release-summary:
     name: Release summary
     needs: build
-    if: needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    if: github.repository == 'firecrawl/firecrawl' && needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -152,7 +153,7 @@ jobs:
   publish:
     name: Publish to crates.io
     needs: [build, release-summary]
-    if: needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    if: github.repository == 'firecrawl/firecrawl' && needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release
     concurrency:

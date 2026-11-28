@@ -1,8 +1,10 @@
-import { SearchV2Response, SearchResultType } from "../../lib/entities";
-import { Logger } from "winston";
+import type { SearchV2Response, SearchResultType } from "../../lib/entities";
+import type { Logger } from "winston";
 import { UsOnlyUnavailableError } from "../../scraper/scrapeURL/error";
+import { coreSearchProviderSpecs } from "../../service/search-providers";
 import type { TeamPlanClass } from "../../service/search-providers";
-import { service, type SearchQuery } from "../../service";
+import { service } from "../../service";
+import type { SearchQuery } from "../../service";
 import { searchWithProvider } from "../../lib/search-metrics";
 import { searxngSearchDetailed } from "../providers";
 import type {
@@ -51,10 +53,10 @@ export async function search({
   proxy?: string;
   sleep_interval?: number;
   timeout?: number;
-  type?: SearchResultType | SearchResultType[];
-  enterprise?: ("default" | "anon" | "zdr")[];
-  includeDomains?: string[];
-  excludeDomains?: string[];
+  type?: SearchResultType | Array<SearchResultType>;
+  enterprise?: Array<"default" | "anon" | "zdr">;
+  includeDomains?: Array<string>;
+  excludeDomains?: Array<string>;
   searxngCategory?: string;
   usOnly?: boolean;
   /** The team's plan class, when the caller knows it. Omitted, nothing is stated. */
@@ -97,18 +99,21 @@ export async function search({
   // Each provider used to be tried silently, so an empty response could mean
   // "nothing matched", "the provider errored" or "a different provider
   // answered". Every attempt is recorded instead.
-  const attempts: SearchProviderAttempt[] = [];
+  const attempts: Array<SearchProviderAttempt> = [];
   let searxngCategories: SearchProvenance["searxngCategories"];
   // The provider whose call is in flight, so a throw is attributed to it
   // rather than to the chain as a whole.
   let inFlight: SearchProviderName | undefined;
   const provenance = (): SearchProvenance => {
     const answered = attempts.find(a => a.outcome === "results");
-    return {
-      ...(answered ? { provider: answered.provider } : {}),
-      attempts,
-      ...(searxngCategories ? { searxngCategories } : {}),
-    };
+    const result: SearchProvenance = { attempts };
+    if (answered) {
+      result.provider = answered.provider;
+    }
+    if (searxngCategories) {
+      result.searxngCategories = searxngCategories;
+    }
+    return result;
   };
 
   // DuckDuckGo is a WEB fallback: its rows would be a wrong-category answer
@@ -147,8 +152,11 @@ export async function search({
       }
 
       let attempt: SearchProviderAttempt | undefined;
+      const searxngPriority = coreSearchProviderSpecs.find(
+        spec => spec.name === "searxng",
+      )?.priority;
       const tried: typeof provider =
-        provider.name === "searxng"
+        provider.name === "searxng" && provider.priority === searxngPriority
           ? {
               ...provider,
               async search(q) {
@@ -165,20 +173,22 @@ export async function search({
                     : detail.outcome === "results"
                       ? "empty"
                       : detail.outcome,
-                  ...(detail.detail ? { detail: detail.detail } : {}),
-                  ...(detail.unresponsiveEngines.length
-                    ? { unresponsiveEngines: detail.unresponsiveEngines }
-                    : {}),
-                  ...(detail.unknownEngines.length
-                    ? { unknownEngines: detail.unknownEngines }
-                    : {}),
-                  ...(detail.unknownCategories.length
-                    ? { unknownCategories: detail.unknownCategories }
-                    : {}),
-                  ...(Object.keys(detail.engineData).length
-                    ? { engineData: detail.engineData }
-                    : {}),
                 };
+                if (detail.detail) {
+                  attempt.detail = detail.detail;
+                }
+                if (detail.unresponsiveEngines.length) {
+                  attempt.unresponsiveEngines = detail.unresponsiveEngines;
+                }
+                if (detail.unknownEngines.length) {
+                  attempt.unknownEngines = detail.unknownEngines;
+                }
+                if (detail.unknownCategories.length) {
+                  attempt.unknownCategories = detail.unknownCategories;
+                }
+                if (Object.keys(detail.engineData).length) {
+                  attempt.engineData = detail.engineData;
+                }
                 return response;
               },
             }
@@ -193,7 +203,7 @@ export async function search({
           outcome: hasAnyResult(result) ? "results" : "empty",
         },
       );
-      if (result != null) {
+      if (result !== null) {
         return { ...result, provenance: provenance() };
       }
     }
@@ -201,13 +211,13 @@ export async function search({
     // Every provider's outcome is in the provenance, so an empty response is
     // no longer indistinguishable from a failure.
     return { provenance: provenance() };
-  } catch (error) {
+  } catch (error: unknown) {
     logger.error(`Error in search function`, { error });
     if (inFlight) {
       attempts.push({
         provider: inFlight,
         outcome: "error",
-        detail: (error as Error)?.message ?? String(error),
+        detail: error instanceof Error ? error.message : String(error),
       });
     }
     return { provenance: provenance() };

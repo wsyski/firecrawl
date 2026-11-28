@@ -1,4 +1,5 @@
-import { Logger } from "winston";
+import type { Logger } from "winston";
+import { z } from "zod";
 import { config } from "../../config";
 import {
   withSpan,
@@ -8,17 +9,15 @@ import {
 
 import {
   applyScrapeOptionsDefaults,
-  type Document,
   scrapeOptions,
-  type TeamFlags,
 } from "../../controllers/v2/types";
+import type { Document, TeamFlags } from "../../controllers/v2/types";
 import type { ScrapeOptions } from "../../service/request";
+import type { JsonObject, JsonValue } from "../../lib/json-types";
 import { logger as _logger } from "../../lib/logger";
+import type { Engine, EngineScrapeResult, FeatureFlag } from "./engines";
 import {
   buildFallbackList,
-  Engine,
-  EngineScrapeResult,
-  FeatureFlag,
   getEngineMaxReasonableTime,
   resolveCandidateEngines,
   scrapeURLWithEngine,
@@ -26,7 +25,8 @@ import {
 import { applyHandoffFeatureFlags } from "./lib/handoffFeatureFlags";
 import { parseMarkdown } from "../../lib/html-to-markdown";
 import { hasFormatOfType } from "../../lib/format-utils";
-import { addDroppedFormats, type FormatType } from "../../lib/dropped-formats";
+import { addDroppedFormats } from "../../lib/dropped-formats";
+import type { FormatType } from "../../lib/dropped-formats";
 import {
   ActionError,
   AddFeatureError,
@@ -56,8 +56,9 @@ import { ScrapeRetryTracker } from "./retryTracker";
 import { executeTransformers } from "./transformers";
 import { LLMRefusalError } from "./transformers/llmExtract";
 import { shouldCheckRobots } from "./shouldCheckRobots";
-import { loadMock, MockState } from "./lib/mock";
-import { CostTracking } from "../../lib/cost-tracking";
+import type { MockState } from "./lib/mock";
+import { loadMock } from "./lib/mock";
+import type { CostTracking } from "../../lib/cost-tracking";
 import { getEngineForUrl } from "../WebScraper/utils/engine-forcing";
 import { service } from "../../service";
 import type { EnginePlan } from "../../service/hooks";
@@ -67,11 +68,8 @@ import {
   isUrlAllowedByRobots,
 } from "../../lib/robots-txt";
 import { getCrawl } from "../../lib/crawl-redis";
-import {
-  AbortInstance,
-  AbortManager,
-  AbortManagerThrownError,
-} from "./lib/abortManager";
+import type { AbortInstance } from "./lib/abortManager";
+import { AbortManager, AbortManagerThrownError } from "./lib/abortManager";
 import {
   abortsEngineRace,
   ActionsNotSupportedError,
@@ -97,11 +95,8 @@ import {
   imageExtensionFromContentType,
   imageExtensionFromUrlPath,
 } from "../../lib/image-formats";
-import {
-  imageOcrGate,
-  shouldParseImages,
-  type ImageOcrGate,
-} from "../../lib/image-ocr-gate";
+import { imageOcrGate, shouldParseImages } from "../../lib/image-ocr-gate";
+import type { ImageOcrGate } from "../../lib/image-ocr-gate";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -116,14 +111,14 @@ export type ScrapeUrlResponse =
       success: true;
       document: Document;
       unsupportedFeatures?: Set<FeatureFlag>;
-      exchange?: Record<string, unknown>;
-      threatDecisions?: unknown[];
+      exchange?: JsonObject;
+      threatDecisions?: Array<unknown>;
       state?: ScrapeState;
     }
   | {
       success: false;
-      error: any;
-      threatDecisions?: unknown[];
+      error: unknown;
+      threatDecisions?: Array<unknown>;
       state?: ScrapeState;
     };
 
@@ -136,8 +131,36 @@ export type BrowserCookie = {
   httpOnly?: boolean;
   secure?: boolean;
   sameSite?: string;
-  [key: string]: unknown;
+  [key: string]: JsonValue | undefined;
 };
+
+type ScrapeAbortHandle = {
+  abortHandle?: NodeJS.Timeout;
+  abort: AbortManager;
+};
+
+type EngineAttemptOutcome = {
+  outcome: string;
+  reason: string;
+  expected: boolean;
+};
+
+type BuiltDocumentMetadata = Document["metadata"] & {
+  provider?: JsonValue;
+};
+
+const optionLockdownSchema = z.object({ lockdown: z.boolean() });
+const optionMaxAgeSchema = z.object({ maxAge: z.number() });
+
+function getOptionLockdown(options: ScrapeOptions): boolean {
+  const parsed = optionLockdownSchema.safeParse(options);
+  return parsed.success && parsed.data.lockdown;
+}
+
+function getOptionMaxAge(options: ScrapeOptions): number | undefined {
+  const parsed = optionMaxAgeSchema.safeParse(options);
+  return parsed.success ? parsed.data.maxAge : undefined;
+}
 
 export type Meta = {
   id: string;
@@ -259,7 +282,7 @@ export type Meta = {
    * by reference, because engines run on a copy of meta. */
   firePdfCacheKey?: { current?: string };
   abortHandle?: NodeJS.Timeout;
-  threatDecisions: unknown[];
+  threatDecisions: Array<unknown>;
 };
 
 function buildFeatureFlags(
@@ -270,7 +293,7 @@ function buildFeatureFlags(
 ): Set<FeatureFlag> {
   const flags: Set<FeatureFlag> = new Set();
 
-  if ((options as { lockdown?: boolean }).lockdown) {
+  if (getOptionLockdown(options)) {
     return flags;
   }
 
@@ -402,7 +425,7 @@ function isHtmlUpload(filename: string, contentType?: string): boolean {
 function createScrapeAbort(
   externalAbort: AbortInstance | undefined,
   timeout: number | undefined,
-): { abortHandle?: NodeJS.Timeout; abort: AbortManager } {
+): ScrapeAbortHandle {
   const abortController = new AbortController();
   let abortHandle: NodeJS.Timeout | undefined;
   if (timeout !== undefined) {
@@ -604,7 +627,7 @@ export type InternalOptions = {
   ctx?: RequestContext;
 
   priority?: number; // Passed along to fire-engine
-  forceEngine?: Engine | Engine[];
+  forceEngine?: Engine | Array<Engine>;
   /**
    * Sitemap fetch strategy hint for `scrape.engines.select` hooks when
    * `teamId === "sitemap"`: `"direct"` for plain HTTP fetch, `"http"` for
@@ -685,11 +708,7 @@ function isCacheEngine(engine: Engine): boolean {
   return service.engines.get(engine)?.cache === true;
 }
 
-function engineAttemptOutcome(error: unknown): {
-  outcome: string;
-  reason: string;
-  expected: boolean;
-} {
+function engineAttemptOutcome(error: unknown): EngineAttemptOutcome {
   const inner =
     error instanceof AbortManagerThrownError ? error.inner : undefined;
   const source = inner instanceof Error ? inner : error;
@@ -730,7 +749,7 @@ async function scrapeURLLoopIter(
   meta: Meta,
   engine: Engine,
   attempt: number,
-  snipeAbort,
+  snipeAbort: AbortInstance,
 ): Promise<EngineScrapeResult> {
   const settled = await withSpan(
     "scrape.engine_attempt",
@@ -745,7 +764,7 @@ async function scrapeURLLoopIter(
         );
         setSpanAttributes(span, { "engine.outcome": "success" });
         return { ok: true as const, result };
-      } catch (error) {
+      } catch (error: unknown) {
         const { outcome, reason, expected } = engineAttemptOutcome(error);
         setSpanAttributes(span, {
           "engine.outcome": outcome,
@@ -769,7 +788,7 @@ async function scrapeURLLoopIter(
 async function scrapeURLLoopIterInner(
   meta: Meta,
   engine: Engine,
-  snipeAbort,
+  snipeAbort: AbortInstance,
   onStatusCode: (statusCode: number) => void,
 ): Promise<EngineScrapeResult> {
   const abort = meta.abort.child(snipeAbort);
@@ -909,9 +928,9 @@ async function scrapeURLLoopIterInner(
 class WrappedEngineError extends Error {
   name = "WrappedEngineError";
   public engine: Engine;
-  public error: any;
+  public error: unknown;
 
-  constructor(engine: Engine, error: any) {
+  constructor(engine: Engine, error: unknown) {
     super("WrappedEngineError");
     this.engine = engine;
     this.error = error;
@@ -980,8 +999,8 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
     };
 
     const remainingEngines = [...fallbackList];
-    let enginePromises: EngineBundlePromise[] = [];
-    const enginesAttempted: Engine[] = [];
+    let enginePromises: Array<EngineBundlePromise> = [];
+    const enginesAttempted: Array<Engine> = [];
 
     meta.abort.throwIfAborted();
 
@@ -989,7 +1008,11 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
 
     try {
       while (remainingEngines.length > 0) {
-        const { engine, unsupportedFeatures } = remainingEngines.shift()!;
+        const nextEngine = remainingEngines.shift();
+        if (!nextEngine) {
+          break;
+        }
+        const { engine, unsupportedFeatures } = nextEngine;
         enginesAttempted.push(engine);
         const attempt = enginesAttempted.length;
 
@@ -998,8 +1021,8 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
           config.SCRAPEURL_ENGINE_WATERFALL_DELAY_MS;
 
         if (
-          !isFinite(waitUntilWaterfall) ||
-          isNaN(waitUntilWaterfall) ||
+          !Number.isFinite(waitUntilWaterfall) ||
+          Number.isNaN(waitUntilWaterfall) ||
           waitUntilWaterfall <= 0
         ) {
           meta.logger.warn("Invalid waitUntilWaterfall value", {
@@ -1030,14 +1053,14 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                   snipeAbort,
                 ),
               };
-            } catch (error) {
+            } catch (error: unknown) {
               throw new WrappedEngineError(engine, error);
             }
           })(),
         });
 
         while (true) {
-          let timeouts: NodeJS.Timeout[] = [];
+          const timeouts: Array<NodeJS.Timeout> = [];
           try {
             result = await Promise.race([
               ...enginePromises.map(x => x.promise),
@@ -1066,15 +1089,15 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
                           ? "Scrape timed out due to maximum length of 5 minutes"
                           : "Scrape timed out",
                       );
-                    } catch (error) {
+                    } catch (error: unknown) {
                       reject(error);
                     }
-                  }, meta.abort.scrapeTimeout() ?? 300000),
+                  }, meta.abort.scrapeTimeout() ?? 300_000),
                 );
               }),
             ]);
             break;
-          } catch (error) {
+          } catch (error: unknown) {
             if (error instanceof WrappedEngineError) {
               if (abortsEngineRace(error.error)) {
                 // Another engine or exit doesn't get past it either (the engine
@@ -1268,7 +1291,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
         "engine.no_engines_left": true,
         "engine.engines_attempted": enginesAttempted.join(","),
       });
-      if ((meta.options as { lockdown?: boolean }).lockdown) {
+      if (getOptionLockdown(meta.options)) {
         throw new LockdownMissError();
       }
       throw new NoEnginesLeftError(fallbackList.map(x => x.engine));
@@ -1296,6 +1319,35 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       );
     }
 
+    const metadata: BuiltDocumentMetadata = {
+      sourceURL: meta.internalOptions.unnormalizedSourceURL ?? meta.url,
+      url: engineResult.url,
+      statusCode: engineResult.statusCode,
+      error: engineResult.error,
+      numPages: engineResult.pdfMetadata?.numPages,
+      contentType: engineResult.contentType,
+      timezone: engineResult.timezone,
+      proxyUsed: engineResult.proxyUsed ?? "basic",
+      postprocessorsUsed: engineResult.postprocessorsUsed,
+    };
+    if (engineResult.pdfMetadata?.totalPages !== undefined) {
+      metadata.totalPages = engineResult.pdfMetadata.totalPages;
+    }
+    if (engineResult.pdfMetadata?.title) {
+      metadata.title = engineResult.pdfMetadata.title;
+    }
+    if (enginesAttempted.some(isCacheEngine)) {
+      if (engineResult.cacheInfo) {
+        metadata.cacheState = "hit";
+        metadata.cachedAt = engineResult.cacheInfo.created_at.toISOString();
+      } else {
+        metadata.cacheState = "miss";
+      }
+    }
+    if (engineResult.exchange?.provider) {
+      metadata.provider = engineResult.exchange.provider;
+    }
+
     let document: Document = {
       markdown: engineResult.markdown,
       warning: engineResult.warning,
@@ -1303,36 +1355,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       rawBase64: engineResult.rawBase64,
       screenshot: engineResult.screenshot,
       actions: engineResult.actions,
-      metadata: {
-        sourceURL: meta.internalOptions.unnormalizedSourceURL ?? meta.url,
-        url: engineResult.url,
-        statusCode: engineResult.statusCode,
-        error: engineResult.error,
-        numPages: engineResult.pdfMetadata?.numPages,
-        ...(engineResult.pdfMetadata?.totalPages !== undefined
-          ? { totalPages: engineResult.pdfMetadata.totalPages }
-          : {}),
-        ...(engineResult.pdfMetadata?.title
-          ? { title: engineResult.pdfMetadata.title }
-          : {}),
-        contentType: engineResult.contentType,
-        timezone: engineResult.timezone,
-        proxyUsed: engineResult.proxyUsed ?? "basic",
-        ...(enginesAttempted.some(isCacheEngine)
-          ? engineResult.cacheInfo
-            ? {
-                cacheState: "hit",
-                cachedAt: engineResult.cacheInfo.created_at.toISOString(),
-              }
-            : {
-                cacheState: "miss",
-              }
-          : {}),
-        postprocessorsUsed: engineResult.postprocessorsUsed,
-        ...(engineResult.exchange?.provider
-          ? { provider: engineResult.exchange.provider }
-          : {}),
-      } as Document["metadata"],
+      metadata,
     };
 
     if (result.unsupportedFeatures.size > 0) {
@@ -1470,7 +1493,7 @@ export async function scrapeURL(
           setSpanAttributes(span, {
             "scrape.features": Array.from(meta.featureFlags).join(","),
           });
-        } catch (error) {
+        } catch (error: unknown) {
           if (meta.abortHandle !== undefined) {
             clearTimeout(meta.abortHandle);
             meta.abortHandle = undefined;
@@ -1485,14 +1508,15 @@ export async function scrapeURL(
               error instanceof Error ? error.message : String(error),
             "scrape.duration_ms": Date.now() - startTime,
           });
-          return {
+          const failedResponse: ScrapeUrlResponse = {
             success: false,
             error,
-            ...(meta.threatDecisions.length > 0
-              ? { threatDecisions: meta.threatDecisions }
-              : {}),
             state: meta.state,
           };
+          if (meta.threatDecisions.length > 0) {
+            failedResponse.threatDecisions = meta.threatDecisions;
+          }
+          return failedResponse;
         }
       }
 
@@ -1511,7 +1535,10 @@ export async function scrapeURL(
 
       if (
         checkRobotsOverride ??
-        shouldCheckRobots(meta.options as { lockdown?: boolean }, meta.ctx)
+        shouldCheckRobots(
+          { lockdown: getOptionLockdown(meta.options) },
+          meta.ctx,
+        )
       ) {
         const result = await withSpan(
           "scrape.robots_check",
@@ -1577,7 +1604,7 @@ export async function scrapeURL(
                     robotsBlockedUrl: urlToCheck,
                   });
                 }
-              } catch (error) {
+              } catch (error: unknown) {
                 if (error instanceof CrawlDenialError) {
                   throw error;
                 }
@@ -1594,7 +1621,7 @@ export async function scrapeURL(
               }
             }
           },
-        ).catch(error => {
+        ).catch((error: unknown) => {
           if (error instanceof CrawlDenialError) {
             return {
               success: false as const,
@@ -1626,13 +1653,13 @@ export async function scrapeURL(
 
       try {
         let result: ScrapeUrlResponse;
-        const skippedFormatWarnings: string[] = [];
-        const skippedFormats: FormatType[] = [];
+        const skippedFormatWarnings: Array<string> = [];
+        const skippedFormats: Array<FormatType> = [];
         while (true) {
           try {
             result = await scrapeURLLoop(meta);
             break;
-          } catch (error) {
+          } catch (error: unknown) {
             if (
               error instanceof AddFeatureError &&
               (meta.internalOptions.forceEngine === undefined ||
@@ -1699,7 +1726,7 @@ export async function scrapeURL(
               // null = browser ran but delivered no file (possibly transient) —
               // still worth one more browser round trip, so only a real
               // prefetch object fails here.
-              if (meta.pdfPrefetch != null) {
+              if (meta.pdfPrefetch !== null && meta.pdfPrefetch !== undefined) {
                 meta.logger.error(
                   "PDF was prefetched and still blocked by antibot, failing",
                 );
@@ -1743,7 +1770,10 @@ export async function scrapeURL(
               // null = browser ran but delivered no file (possibly transient) —
               // still worth one more browser round trip, so only a real
               // prefetch object fails here.
-              if (meta.documentPrefetch != null) {
+              if (
+                meta.documentPrefetch !== null &&
+                meta.documentPrefetch !== undefined
+              ) {
                 meta.logger.error(
                   "Document was prefetched and still blocked by antibot, failing",
                 );
@@ -1793,8 +1823,12 @@ export async function scrapeURL(
               if (error.warning) {
                 skippedFormatWarnings.push(error.warning);
               }
-              // checked above to be one of the requested formats
-              skippedFormats.push(error.format as FormatType);
+              const requested = meta.options.formats.find(
+                format => format.type === error.format,
+              );
+              if (requested) {
+                skippedFormats.push(requested.type);
+              }
               meta.featureFlags = new Set(
                 [...meta.featureFlags].filter(x => x !== error.format),
               );
@@ -1823,7 +1857,7 @@ export async function scrapeURL(
         meta.logger.debug("scrapeURL metrics", {
           module: "scrapeURL/metrics",
           timeTaken: Date.now() - startTime,
-          maxAgeValid: ((meta.options as { maxAge?: number }).maxAge ?? 0) > 0,
+          maxAgeValid: (getOptionMaxAge(meta.options) ?? 0) > 0,
           success: result.success,
           indexHit:
             result.success && result.document.metadata.cacheState === "hit",
@@ -1836,14 +1870,16 @@ export async function scrapeURL(
             result.success && result.document.metadata.cacheState === "hit",
         });
 
-        return {
+        const finalResponse: ScrapeUrlResponse = {
           ...result,
-          ...(meta.threatDecisions.length > 0
-            ? { threatDecisions: meta.threatDecisions }
-            : {}),
           state: meta.state,
         };
-      } catch (error) {
+        if (meta.threatDecisions.length > 0) {
+          finalResponse.threatDecisions = meta.threatDecisions;
+        }
+        return finalResponse;
+      } catch (error: unknown) {
+        let zdrReplacementError: SSLError | undefined;
         // if (Object.values(meta.results).length > 0 && Object.values(meta.results).every(x => x.state === "error" && x.error instanceof FEPageLoadFailed)) {
         //   throw new FEPageLoadFailed();
         // } else
@@ -1871,7 +1907,7 @@ export async function scrapeURL(
         meta.logger.debug("scrapeURL metrics", {
           module: "scrapeURL/metrics",
           timeTaken: Date.now() - startTime,
-          maxAgeValid: ((meta.options as { maxAge?: number }).maxAge ?? 0) > 0,
+          maxAgeValid: (getOptionMaxAge(meta.options) ?? 0) > 0,
           success: false,
           indexHit: false,
         });
@@ -1908,9 +1944,11 @@ export async function scrapeURL(
           if (meta.internalOptions.zeroDataRetention) {
             const zdrError = new SSLError(false, true);
             zdrError.stack = error.stack;
-            error = zdrError;
+            zdrReplacementError = zdrError;
           }
-          meta.logger.warn("scrapeURL: SSL error", { error });
+          meta.logger.warn("scrapeURL: SSL error", {
+            error: zdrReplacementError ?? error,
+          });
         } else if (error instanceof ActionError) {
           errorType = "ActionError";
           meta.logger.warn("scrapeURL: Action(s) failed to complete", {
@@ -1971,7 +2009,6 @@ export async function scrapeURL(
             retryStats: error.stats,
           });
         } else if (error instanceof AbortManagerThrownError) {
-          errorType = "AbortManagerThrownError";
           throw error.inner;
         } else {
           const scrapeLog = getErrorScrapeLog(error);
@@ -2000,22 +2037,27 @@ export async function scrapeURL(
           }
         }
 
+        const reportedError = zdrReplacementError ?? error;
+
         setSpanAttributes(span, {
           "scrape.success": false,
           "scrape.error":
-            error instanceof Error ? error.message : String(error),
+            reportedError instanceof Error
+              ? reportedError.message
+              : String(reportedError),
           "scrape.error_type": errorType,
           "scrape.duration_ms": Date.now() - startTime,
         });
 
-        return {
+        const failedResponse: ScrapeUrlResponse = {
           success: false,
-          error,
-          ...(meta.threatDecisions.length > 0
-            ? { threatDecisions: meta.threatDecisions }
-            : {}),
+          error: reportedError,
           state: meta.state,
         };
+        if (meta.threatDecisions.length > 0) {
+          failedResponse.threatDecisions = meta.threatDecisions;
+        }
+        return failedResponse;
       }
     },
     { zeroDataRetention: internalOptions.zeroDataRetention },

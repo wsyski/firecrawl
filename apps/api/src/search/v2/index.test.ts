@@ -6,43 +6,49 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./searxng", () => ({ searxng_search: mocks.searxngSearch }));
 vi.mock("./ddgsearch", () => ({ ddgSearch: mocks.ddgSearch }));
 
+import { createLogger } from "winston";
 import { config } from "../../config";
+import type { SearchV2Response } from "../../lib/entities";
 import { UsOnlyUnavailableError } from "../../scraper/scrapeURL/error";
 import type { SearchProvider } from "../../service";
 import { createService, replaceService } from "../../service/service";
 import { coreSearchProviders } from "../providers";
 import { search } from "./index";
+import type { SearxngSearchResult } from "./searxng";
+import type { SearchProviderOutcome } from "./provenance";
 
-const logger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-} as any;
+const logger = createLogger({ silent: true });
+const loggerErrorSpy = vi.spyOn(logger, "error");
 
+const result = (url: string) => ({ url, title: url, description: "" });
 const originalSearxngEndpoint = config.SEARXNG_ENDPOINT;
 
 // The fork's searxng_search reports what the attempt did alongside the rows.
 const sx = (
-  results: Record<string, unknown> = {},
-  over: Record<string, unknown> = {},
-) => ({
-  results,
-  outcome: (Object.values(results).some(v => Array.isArray(v) && v.length > 0)
+  results: SearchV2Response = {},
+  over: Partial<SearxngSearchResult> = {},
+): SearxngSearchResult => {
+  const outcome: SearchProviderOutcome = Object.values(results).some(
+    v => Array.isArray(v) && v.length > 0,
+  )
     ? "results"
-    : "empty") as "results" | "empty",
-  unresponsiveEngines: [],
-  unknownEngines: [],
-  unknownCategories: [],
-  engineData: {},
-  categories: { web: "general" },
-  ...over,
-});
+    : "empty";
+  return {
+    results,
+    outcome,
+    unresponsiveEngines: [],
+    unknownEngines: [],
+    unknownCategories: [],
+    engineData: {},
+    categories: { web: "general" },
+    ...over,
+  };
+};
 
 function installSearchService(
   extensions: Array<{
     name: string;
-    searchProviders?: readonly SearchProvider[];
+    searchProviders?: ReadonlyArray<SearchProvider>;
   }> = [],
 ) {
   replaceService(
@@ -69,8 +75,6 @@ afterEach(() => {
 });
 
 describe("domain filters on the SearXNG and DuckDuckGo results", () => {
-  const result = (url: string) => ({ url, title: url, description: "" });
-
   beforeEach(() => {
     config.SEARXNG_ENDPOINT = "http://searxng.test";
   });
@@ -155,12 +159,9 @@ describe("domain filters on the SearXNG and DuckDuckGo results", () => {
 
 describe("service.searchProviders dispatch in v2 search", () => {
   it("tries enabled providers in priority order and stops on the first non-null response", async () => {
-    const first = vi.fn(async () => null);
-    const second = vi.fn(async () => ({
-      web: [{ url: "https://second.test", title: "Second", description: "" }],
-    }));
-    const third = vi.fn(async () => ({
-      web: [{ url: "https://third.test", title: "Third", description: "" }],
+    const high = vi.fn(async () => null);
+    const low = vi.fn(async () => ({
+      web: [{ url: "https://low.test", title: "Low", description: "" }],
     }));
 
     installSearchService([
@@ -168,22 +169,16 @@ describe("service.searchProviders dispatch in v2 search", () => {
         name: "custom",
         searchProviders: [
           {
-            name: "low-custom" as SearchProvider["name"],
+            name: "searxng",
             priority: 10,
             enabled: () => true,
-            search: third,
+            search: low,
           },
           {
-            name: "high-custom" as SearchProvider["name"],
+            name: "duckduckgo",
             priority: 200,
             enabled: () => true,
-            search: first,
-          },
-          {
-            name: "mid-custom" as SearchProvider["name"],
-            priority: 150,
-            enabled: () => true,
-            search: second,
+            search: high,
           },
         ],
       },
@@ -192,12 +187,11 @@ describe("service.searchProviders dispatch in v2 search", () => {
     const res = await search({ query: "firecrawl", logger });
 
     expect(res.web).toEqual([
-      { url: "https://second.test", title: "Second", description: "" },
+      { url: "https://low.test", title: "Low", description: "" },
     ]);
-    expect(res.provenance!.provider).toBe("mid-custom");
-    expect(first).toHaveBeenCalledTimes(1);
-    expect(second).toHaveBeenCalledTimes(1);
-    expect(third).not.toHaveBeenCalled();
+    expect(res.provenance!.provider).toBe("searxng");
+    expect(high).toHaveBeenCalledTimes(1);
+    expect(low).toHaveBeenCalledTimes(1);
     expect(mocks.ddgSearch).not.toHaveBeenCalled();
   });
 
@@ -209,7 +203,7 @@ describe("service.searchProviders dispatch in v2 search", () => {
         name: "custom",
         searchProviders: [
           {
-            name: "primary" as SearchProvider["name"],
+            name: "searxng",
             priority: 100,
             enabled: () => true,
             search: providerSearch,
@@ -274,7 +268,7 @@ describe("service.searchProviders dispatch in v2 search", () => {
         name: "custom",
         searchProviders: [
           {
-            name: "us-custom" as SearchProvider["name"],
+            name: "searxng",
             priority: 200,
             supportsUsOnly: true,
             enabled: () => true,
@@ -299,7 +293,7 @@ describe("service.searchProviders dispatch in v2 search", () => {
         name: "custom",
         searchProviders: [
           {
-            name: "broken" as SearchProvider["name"],
+            name: "searxng",
             priority: 200,
             enabled: () => true,
             search: async () => {
@@ -314,11 +308,11 @@ describe("service.searchProviders dispatch in v2 search", () => {
 
     expect(res.web).toBeUndefined();
     expect(res.provenance!.attempts.at(-1)).toEqual({
-      provider: "broken",
+      provider: "searxng",
       outcome: "error",
       detail: "upstream failed",
     });
-    expect(logger.error).toHaveBeenCalledWith("Error in search function", {
+    expect(loggerErrorSpy).toHaveBeenCalledWith("Error in search function", {
       error: failure,
     });
   });

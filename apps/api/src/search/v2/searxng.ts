@@ -1,15 +1,14 @@
 import axios from "axios";
 import { config } from "../../config";
-import { SearchResultType, SearchV2Response } from "../../lib/entities";
+import type { SearchResultType, SearchV2Response } from "../../lib/entities";
 import { logger } from "../../lib/logger";
+import type { SearchProviderOutcome, UnresponsiveEngine } from "./provenance";
 import {
   dedupeUnresponsiveEngines,
   normalizeEngineData,
   normalizeUnknownCategories,
   normalizeUnknownEngines,
   normalizeUnresponsiveEngines,
-  SearchProviderOutcome,
-  UnresponsiveEngine,
 } from "./provenance";
 
 interface SearchOptions {
@@ -21,7 +20,7 @@ interface SearchOptions {
   safe?: boolean;
   num_results: number;
   page?: number;
-  type?: SearchResultType | SearchResultType[];
+  type?: SearchResultType | Array<SearchResultType>;
   /**
    * A SearXNG category chosen per request (`finance`, `science`, ...). It
    * overrides the category every requested source would otherwise map to, and
@@ -39,14 +38,41 @@ export interface SearxngSearchResult {
   results: SearchV2Response;
   outcome: SearchProviderOutcome;
   detail?: string;
-  unresponsiveEngines: UnresponsiveEngine[];
+  unresponsiveEngines: Array<UnresponsiveEngine>;
   /** Engine pins the instance did not recognise and ignored. */
-  unknownEngines: string[];
+  unknownEngines: Array<string>;
   /** Category names the instance did not recognise and ignored. */
-  unknownCategories: string[];
+  unknownCategories: Array<string>;
   /** Per-engine self-reports from SearXNG's `engine_data`. */
   engineData: Record<string, Record<string, string>>;
   categories: Partial<Record<SearchResultType, string>>;
+}
+
+interface SearxngApiResult {
+  url: string;
+  title: string;
+  content: string;
+  publishedDate?: string;
+  img_src?: string;
+}
+
+interface SearxngApiResponse {
+  results?: Array<SearxngApiResult>;
+  unresponsive_engines?: unknown;
+  unknown_engines?: unknown;
+  unknown_categories?: unknown;
+  engine_data?: unknown;
+}
+
+interface SearxngParams {
+  q: string;
+  language: string | undefined;
+  engines: string;
+  categories: string;
+  pageno: number;
+  format: string;
+  time_range?: string;
+  safesearch?: number;
 }
 
 // SEARXNG_ENGINES/SEARXNG_CATEGORIES pin the web search only: an engine pin like
@@ -76,9 +102,11 @@ const categoryOf = (
  */
 export function ignoredPinnedCategories(
   requested: string | undefined,
-  unknown: string[],
-): string[] {
-  if (!requested || unknown.length === 0) return [];
+  unknown: Array<string>,
+): Array<string> {
+  if (!requested || unknown.length === 0) {
+    return [];
+  }
   const reported = new Set(unknown);
   const pinned = [
     ...new Set(
@@ -88,29 +116,28 @@ export function ignoredPinnedCategories(
         .filter(c => c.length > 0),
     ),
   ];
-  if (pinned.length === 0) return [];
+  if (pinned.length === 0) {
+    return [];
+  }
   return pinned.every(c => reported.has(c)) ? pinned : [];
 }
 
 // SearXNG's time_range has no hour bucket; qdr:h is deliberately dropped rather
 // than sent as an unsupported value.
-const TIME_RANGES: Record<string, string> = {
-  "qdr:d": "day",
-  "qdr:w": "week",
-  "qdr:m": "month",
-  "qdr:y": "year",
-};
-
-const mappers: Record<SearchResultType, (a: any) => any> = {
-  web: a => ({ url: a.url, title: a.title, description: a.content }),
-  news: a => ({
-    url: a.url,
-    title: a.title,
-    snippet: a.content,
-    ...(a.publishedDate ? { date: a.publishedDate } : {}),
-  }),
-  images: a => ({ url: a.url, title: a.title, imageUrl: a.img_src }),
-};
+function timeRange(tbs: string | undefined): string | undefined {
+  switch (tbs) {
+    case "qdr:d":
+      return "day";
+    case "qdr:w":
+      return "week";
+    case "qdr:m":
+      return "month";
+    case "qdr:y":
+      return "year";
+    default:
+      return undefined;
+  }
+}
 
 export async function searxng_search(
   q: string,
@@ -120,23 +147,35 @@ export async function searxng_search(
   const requestedResults = Math.max(options.num_results, 0);
   const startPage = options.page ?? 1;
 
-  const url = config.SEARXNG_ENDPOINT!;
+  const url = config.SEARXNG_ENDPOINT;
+  if (!url) {
+    return {
+      results: {},
+      outcome: "skipped",
+      detail: "SEARXNG_ENDPOINT is not set",
+      unresponsiveEngines: [],
+      unknownEngines: [],
+      unknownCategories: [],
+      engineData: {},
+      categories: {},
+    };
+  }
   const cleanedUrl = url.endsWith("/") ? url.slice(0, -1) : url;
   const finalUrl = cleanedUrl + "/search";
 
-  const unresponsiveEngines: UnresponsiveEngine[] = [];
-  const unknownEngines: string[] = [];
-  const unknownCategories: string[] = [];
+  const unresponsiveEngines: Array<UnresponsiveEngine> = [];
+  const unknownEngines: Array<string> = [];
+  const unknownCategories: Array<string> = [];
   const engineData: Record<string, Record<string, string>> = {};
   const categories: Partial<Record<SearchResultType, string>> = {};
 
   const fetchPage = async (
     type: SearchResultType,
     page: number,
-  ): Promise<any[]> => {
+  ): Promise<Array<SearxngApiResult>> => {
     const category = categoryOf(type, options.searxngCategory);
-    const params = {
-      q: q,
+    const params: SearxngParams = {
+      q,
       language: options.lang,
       // gl: options.country, //not possible with SearXNG
       // location: options.location, //not possible with SearXNG
@@ -145,19 +184,22 @@ export async function searxng_search(
       categories: category ?? config.SEARXNG_CATEGORIES ?? "",
       pageno: page,
       format: "json",
-      ...(TIME_RANGES[options.tbs ?? ""]
-        ? { time_range: TIME_RANGES[options.tbs ?? ""] }
-        : {}),
-      // 2 = strict; omitted otherwise so the instance default applies
-      ...(options.safe ? { safesearch: 2 } : {}),
     };
+    const range = timeRange(options.tbs);
+    if (range) {
+      params.time_range = range;
+    }
+    // 2 = strict; omitted otherwise so the instance default applies
+    if (options.safe) {
+      params.safesearch = 2;
+    }
     categories[type] = params.categories;
 
-    const response = await axios.get(finalUrl, {
+    const response = await axios.get<SearxngApiResponse>(finalUrl, {
       headers: {
         "Content-Type": "application/json",
       },
-      params: params,
+      params,
     });
 
     const data = response.data;
@@ -175,7 +217,7 @@ export async function searxng_search(
     Object.assign(engineData, normalizeEngineData(data?.engine_data));
 
     if (data && Array.isArray(data.results)) {
-      return data.results.map(mappers[type]);
+      return data.results;
     }
 
     return [];
@@ -184,16 +226,21 @@ export async function searxng_search(
   const empty = (
     outcome: SearchProviderOutcome,
     detail?: string,
-  ): SearxngSearchResult => ({
-    results: {},
-    outcome,
-    ...(detail ? { detail } : {}),
-    unresponsiveEngines: dedupeUnresponsiveEngines(unresponsiveEngines),
-    unknownEngines: [...new Set(unknownEngines)],
-    unknownCategories: [...new Set(unknownCategories)],
-    engineData,
-    categories,
-  });
+  ): SearxngSearchResult => {
+    const result: SearxngSearchResult = {
+      results: {},
+      outcome,
+      unresponsiveEngines: dedupeUnresponsiveEngines(unresponsiveEngines),
+      unknownEngines: [...new Set(unknownEngines)],
+      unknownCategories: [...new Set(unknownCategories)],
+      engineData,
+      categories,
+    };
+    if (detail) {
+      result.detail = detail;
+    }
+    return result;
+  };
 
   try {
     if (requestedResults === 0) {
@@ -208,11 +255,11 @@ export async function searxng_search(
       ? Array.isArray(options.type)
         ? options.type
         : [options.type]
-      : (["web"] as SearchResultType[]);
+      : (["web"] as Array<SearchResultType>);
     const response: SearchV2Response = {};
 
     for (const type of types) {
-      let results: any[] = [];
+      let results: Array<SearxngApiResult> = [];
       for (let pageOffset = 0; pageOffset < pagesToFetch; pageOffset += 1) {
         const pageResults = await fetchPage(type, startPage + pageOffset);
         if (pageResults.length === 0) {
@@ -223,8 +270,38 @@ export async function searxng_search(
           break;
         }
       }
-      if (results.length > 0) {
-        response[type] = results.slice(0, requestedResults);
+      const limited = results.slice(0, requestedResults);
+      if (limited.length === 0) {
+        continue;
+      }
+      switch (type) {
+        case "web":
+          response.web = limited.map(a => ({
+            url: a.url,
+            title: a.title,
+            description: a.content,
+          }));
+          break;
+        case "news":
+          response.news = limited.map(a => {
+            const item: NonNullable<SearchV2Response["news"]>[number] = {
+              url: a.url,
+              title: a.title,
+              snippet: a.content,
+            };
+            if (a.publishedDate) {
+              item.date = a.publishedDate;
+            }
+            return item;
+          });
+          break;
+        case "images":
+          response.images = limited.map(a => ({
+            url: a.url,
+            title: a.title,
+            imageUrl: a.img_src,
+          }));
+          break;
       }
     }
 
@@ -255,10 +332,13 @@ export async function searxng_search(
       engineData,
       categories,
     };
-  } catch (error) {
+  } catch (error: unknown) {
     logger.error(`There was an error searching for content`, { error });
     // An error used to be indistinguishable from an empty instance; it is now
     // reported as its own outcome so the caller can tell them apart.
-    return empty("error", (error as Error)?.message ?? String(error));
+    return empty(
+      "error",
+      error instanceof Error ? error.message : String(error),
+    );
   }
 }

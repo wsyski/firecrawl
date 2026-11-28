@@ -103,7 +103,7 @@ jobs:
   publish:
     name: Publish
     needs: [build, release-summary]
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'firecrawl/firecrawl' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release
     concurrency:

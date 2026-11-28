@@ -225,8 +225,8 @@ def main() -> None:
     q.add_argument("--searxng-category", dest="searxng_category",
                    help="a SearXNG category of this instance, e.g. finance poland "
                         "(NOT --categories, which is Firecrawl's own filter)")
-    q.add_argument("--tbs", help="qdr:d | qdr:w | qdr:m")
-    q.add_argument("--safe", action="store_true", help="drop explicit hits (Jev)")
+    q.add_argument("--tbs", help="qdr:d | qdr:w | qdr:m | qdr:y")
+    q.add_argument("--safe", action="store_true", help="SearXNG strict safe search")
     q.add_argument("--scrape", action="store_true", help="add markdown of each hit")
 
     m = sub.add_parser("map", help="list URLs of a site")
