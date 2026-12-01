@@ -30,8 +30,11 @@ unknown-category refusal). Crawl, batch and parse carry over from the 2026-10-11
 
 The 2026-11-28 source merge (upstream tip `73aea360c`) adds native panic protection, fail-closed
 fetches, partial DuckDuckGo results on later-page rate limits, and bearer-only admin routes by
-default. Rebuild the API before relying on those; the live checks above describe the previous
-container.
+default. The 2026-12-01 merge (upstream tip `bdb4b8769`) adds: `onlyMainContent` strips
+`.modal-container` and hidden dialogs; oversized-file refusals return HTTP 422 naming the byte
+limit; Wikipedia engine data-policy routing moved to the hosted overlay. Native types/telemetry
+and SDK video `maxResolution` typing do not change this instance's API. Rebuild the API before
+relying on any of it; the live checks above describe the previous container.
 
 ## `fc` (preferred)
 
@@ -96,7 +99,8 @@ it the fetch (2026-11-06). Send `"timeout":150000` or more for large pages; `fc 
 lose a slow page calls the API.
 TLS certificates are verified by default (upstream, 2026-11): a self-signed or untrusted HTTPS
 site now fails as an SSL error unless the request sets `"skipTlsVerification":true`.
-`onlyMainContent` also drops captcha widgets and embedded player documents.
+`onlyMainContent` also drops captcha widgets and embedded player documents, and after a 2026-12-01
+rebuild `.modal-container` and hidden dialogs as well.
 
 ### Structured data and summaries (local LLM, 5–10 s)
 
@@ -186,7 +190,8 @@ curl -s $FC/v2/batch/scrape/$ID | jq '.data[] | {url: .metadata.sourceURL, markd
 curl -s $FC/v2/parse -F file=@document.pdf | jq -r .data.markdown
 ```
 
-HTML and PDF verified.
+HTML and PDF verified. After a 2026-12-01 rebuild an oversized file is refused with HTTP 422
+naming the byte limit instead of a generic error.
 
 ## Gotchas
 
