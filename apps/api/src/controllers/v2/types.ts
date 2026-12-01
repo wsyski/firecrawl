@@ -1274,7 +1274,7 @@ type Account = {
 };
 
 export type AuthCreditUsageChunk = {
-  api_key: string;
+  api_key?: string;
   api_key_id: number;
   api_key_id_text?: string;
   team_id: string;
