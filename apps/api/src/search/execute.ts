@@ -295,6 +295,7 @@ export async function executeSearch(
           searxngCategory: options.searxngCategory,
           usOnly,
           teamPlanClass: context.teamPlanClass,
+          ctx: context.ctx,
         });
 
   const searchResponse: SearchV2Response =
@@ -623,12 +624,13 @@ export async function executeSearch(
     scrapeOptions?.formats && scrapeOptions.formats.length > 0;
 
   if (shouldScrape && scrapeOptions) {
-    const itemsToScrape = getItemsToScrape(searchResponse, flags, {
+    const itemsToScrape = await getItemsToScrape(searchResponse, flags, {
       team_id: teamId,
       org_id: orgId ?? null,
       origin,
       zeroDataRetention,
       ctx: context.ctx,
+      scrapeOptions,
     });
 
     if (itemsToScrape.length > 0) {
