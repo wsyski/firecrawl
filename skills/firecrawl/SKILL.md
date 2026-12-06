@@ -206,10 +206,8 @@ naming the byte limit instead of a generic error.
 ## Test suite (operator)
 
 - Unit layer: `bin/tests.sh` from the repo root (it calls the pinned vitest, starts a throwaway
-  redis, and removes it on exit). Current run (2026-11-28, upstream tip `73aea360c`): 115 files pass,
-  5 skip, 0 fail — 1466 tests pass, 45 skip. The drop from the 2026-11-18 figures (354 files,
-  5307 tests) is upstream deleting v1 and the branding suites, not tests vanishing from a broken
-  run.
+  redis, and removes it on exit). Current run (2026-12-06, upstream tip `60e708c95`): 117 files
+  pass, 5 skip, 0 fail — 1493 tests pass, 45 skip.
 - Snips: `cd apps/api && corepack pnpm harness pnpm test:snips` with
   `TEST_SUITE_SELF_HOSTED=true`, `TEST_SUITE_WEBSITE=http://127.0.0.1:4321` and
   `ALLOW_LOCAL_WEBHOOKS=true`. The harness owns the API/workers; do not run the snips against the
