@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # deploy-skills.sh — mirror the skills authored in this repo into the user skill hub, where
 # Claude Code, OpenCode and Hermes load them. This repo is the source of truth; the hub copy
-# is derived. The same file lives in /opt/playground/firecrawl and /opt/playground/searxng —
-# keep them identical.
+# is derived. The same file lives in /opt/playground/firecrawl, /opt/playground/searxng and
+# /opt/playground/last30days-skill — keep them identical.
 #
 #   bin/deploy-skills.sh           the plan and the drift, nothing written
 #   bin/deploy-skills.sh --apply   back up, then mirror skills/<name>/ -> $SKILL_HUB/<name>/
@@ -13,8 +13,11 @@
 # backs anything up or touches the hub.
 #
 # --check SKIPS when the hub is absent. CI and other checkouts have no ~/.agents, and a
-# check that fails for that reason teaches people to ignore it; .github/workflows/test-ci-scripts.yml
-# turns a skip back into a failure where it actually matters.
+# check that fails for that reason teaches people to ignore it; the repo's CI workflow turns a
+# skip back into a failure where it actually matters.
+#
+# bin/deploy-skills.exclude, when present, names what stays out of the hub copy: one basename
+# glob per line, matched at any depth by the copy and by the drift diff alike.
 #
 # Exit: 0 dry run printed, deployed, or no drift; 1 drift under --check or a failed copy;
 # 2 usage.
@@ -25,6 +28,13 @@ BACKUP_ROOT="${DEPLOY_BACKUP_ROOT:-/opt/ext/backup/agents}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 SKILLS="$REPO/skills"
+EXCLUDE="$HERE/deploy-skills.exclude"
+rsync_ex=(--exclude=__pycache__)
+diff_ex=(-x __pycache__)
+if [ -f "$EXCLUDE" ]; then
+  rsync_ex+=(--exclude-from="$EXCLUDE")
+  diff_ex+=(-X "$EXCLUDE")
+fi
 LABEL="$(basename "$REPO")-skills"
 APPLY=0
 CHECK=0
@@ -42,6 +52,9 @@ bin/deploy-skills.sh [--apply] [--check] [--dry-run]
 Every skills/<name>/ that holds a SKILL.md is mirrored, found by glob rather than listed, so
 a new skill needs no edit here. The hub is ${SKILL_HUB:-$HOME/.agents/skills}; SKILL_HUB
 overrides it (the make targets use that to test against a scratch directory).
+
+bin/deploy-skills.exclude, when present, keeps paths out of the hub copy: one basename glob
+per line, matched at any depth, by the copy and the drift check alike.
 
 A live hub copy is parked under ${DEPLOY_BACKUP_ROOT:-/opt/ext/backup/agents}/<timestamp>-<repo>-skills/
 before it is replaced, keeping its relative layout. A first deploy has nothing to back up.
@@ -73,6 +86,7 @@ echo "deploy plan"
 echo "  repo  $REPO"
 echo "  hub   $SKILL_HUB"
 echo "  mirror ${names[*]} -> $SKILL_HUB/<name>/ (rsync -a --delete --delete-excluded, __pycache__ excluded)"
+[ -f "$EXCLUDE" ] && echo "  exclude $(grep -v '^#' "$EXCLUDE" | grep -v '^$' | tr '\n' ' ')"
 echo ""
 echo "drift (hub vs repo, before this deploy)"
 
@@ -89,7 +103,7 @@ for name in "${names[@]}"; do
     else
       echo "  $name: not in the hub yet"
     fi
-  elif out="$(diff -r -x __pycache__ "$src" "$dst")"; then
+  elif out="$(diff -r "${diff_ex[@]}" "$src" "$dst")"; then
     echo "  $name: in sync"
   else
     printf '%s\n' "$out" | sed 's/^/  /'
@@ -126,7 +140,7 @@ for name in "${names[@]}"; do
   dst="$SKILL_HUB/$name"
   mkdir -p "$dst"
   # --delete-excluded: plain --exclude would leave a hub __pycache__ in place forever.
-  rsync -a --delete --delete-excluded --exclude=__pycache__ "$SKILLS/$name/" "$dst/" \
+  rsync -a --delete --delete-excluded "${rsync_ex[@]}" "$SKILLS/$name/" "$dst/" \
     || { echo "deploy-skills.sh: copy of $name to $dst failed" >&2; exit 1; }
   echo "  deployed $name -> $dst"
 done
