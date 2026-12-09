@@ -18,7 +18,6 @@ use kuchikiki::{
   parse_html,
   traits::TendrilSink,
 };
-use nodesig::{SignatureMode, get_node_signature};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -404,13 +403,46 @@ pub struct TransformHtmlOptions {
   #[serde(default)]
   pub exclude_tags: Vec<String>,
   pub only_main_content: bool,
-  pub omce_signatures: Option<Vec<String>>,
 }
 
 struct ImageSource {
   url: String,
   size: f64,
   is_x: bool,
+}
+
+/// Deepest element nesting kept, counting the document node as level 1, in
+/// line with the cap browsers apply while parsing.
+const MAX_NESTING_DEPTH: usize = 512;
+
+/// Moves elements nested deeper than `MAX_NESTING_DEPTH` up to that level as
+/// siblings, keeping text order. kuchikiki serializes recursively, so unbounded nesting
+/// overflows the stack.
+fn limit_nesting_depth(document: &NodeRef) {
+  let mut depth: usize = 0;
+  let mut deepest_kept = Vec::new();
+  for edge in document.traverse() {
+    match edge {
+      NodeEdge::Start(node) => {
+        depth += 1;
+        if depth == MAX_NESTING_DEPTH - 1 && node.children().any(|x| x.first_child().is_some()) {
+          deepest_kept.push(node);
+        }
+      }
+      NodeEdge::End(_) => depth -= 1,
+    }
+  }
+
+  for node in deepest_kept {
+    // A leading text or comment child stays inside its element.
+    let moved: Vec<_> = node
+      .descendants()
+      .filter(|x| x.as_element().is_some() || x.previous_sibling().is_some())
+      .collect();
+    for descendant in moved {
+      node.append(descendant);
+    }
+  }
 }
 
 /// Transform and clean HTML content based on provided options.
@@ -427,6 +459,8 @@ pub fn transform_document(
   mut document: NodeRef,
   opts: &TransformHtmlOptions,
 ) -> Result<NodeRef, Box<dyn std::error::Error + Send + Sync>> {
+  limit_nesting_depth(&document);
+
   let url = Url::parse(&extract_base_href_from_document(
     &document,
     &Url::parse(&opts.url)?,
@@ -465,51 +499,6 @@ pub fn transform_document(
   }
   while let Ok(x) = document.select_first("script") {
     x.as_node().detach();
-  }
-
-  // OMCE first
-  if opts.only_main_content {
-    if let Some(signatures) = opts.omce_signatures.as_ref() {
-      let mut nodes_to_drop: Vec<NodeRef> = Vec::new();
-
-      let modes = signatures
-        .iter()
-        .filter_map(|x| x.split(':').nth(1))
-        .map(|x| Into::<SignatureMode>::into(x.to_string()))
-        .collect::<HashSet<_>>();
-
-      for mode in modes {
-        let matcher = format!(":{}:", Into::<String>::into(mode));
-        let signatures = signatures
-          .iter()
-          .filter(|x| x.contains(&matcher))
-          .cloned()
-          .collect::<HashSet<_>>();
-
-        for edge in document.traverse() {
-          match edge {
-            NodeEdge::Start(_) => {}
-            NodeEdge::End(node) => {
-              if node.as_element().is_none() {
-                continue;
-              }
-              if node.text_contents().trim().is_empty() {
-                continue;
-              }
-
-              let signature = get_node_signature(&node, mode);
-              if signatures.contains(&signature) {
-                nodes_to_drop.push(node);
-              }
-            }
-          }
-        }
-      }
-
-      for node in nodes_to_drop {
-        node.detach();
-      }
-    }
   }
 
   for x in opts.exclude_tags.iter() {
@@ -936,9 +925,11 @@ pub fn extract_images(
 /// The synchronous body of `post_process_markdown`.
 pub fn post_process_markdown_text(markdown: &str) -> String {
   let mut link_open_count = 0usize;
+  let mut trailing_backslashes = 0usize;
   let mut out = String::with_capacity(markdown.len());
+  let mut chars = markdown.chars().peekable();
 
-  for ch in markdown.chars() {
+  while let Some(ch) = chars.next() {
     match ch {
       '[' => {
         link_open_count += 1;
@@ -950,11 +941,30 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
     }
 
     let inside_link_content = link_open_count > 0;
+    if inside_link_content && ch == '\r' && chars.peek() == Some(&'\n') {
+      chars.next();
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
+      out.push('\r');
+      out.push('\n');
+      trailing_backslashes = 0;
+      continue;
+    }
+
     if inside_link_content && ch == '\n' {
-      out.push('\\');
+      if trailing_backslashes.is_multiple_of(2) {
+        out.push('\\');
+      }
       out.push('\n');
     } else {
       out.push(ch);
+    }
+
+    if ch == '\\' {
+      trailing_backslashes += 1;
+    } else {
+      trailing_backslashes = 0;
     }
   }
 
@@ -963,42 +973,39 @@ pub fn post_process_markdown_text(markdown: &str) -> String {
 
 fn remove_skip_to_content_links(input: &str) -> String {
   const LABEL: &str = "Skip to Content";
+  const PREFIX_LEN: usize = 1 + LABEL.len() + 3; // "[Skip to Content](#"
   let bytes = input.as_bytes();
   let len = bytes.len();
   let mut out = String::with_capacity(len);
   let mut i = 0;
 
-  'outer: while i < len {
-    if bytes[i] == b'[' {
-      let label_start = i + 1;
-      let label_end = label_start + LABEL.len();
+  while i < len {
+    let Some(rel_open) = input[i..].find('[') else {
+      out.push_str(&input[i..]);
+      break;
+    };
 
-      if label_end <= len && bytes[label_start..label_end].iter().all(|b| b.is_ascii()) {
-        let label_slice = &input[label_start..label_end];
-
-        if label_slice.eq_ignore_ascii_case(LABEL)
-          && label_end + 3 <= len
-          && bytes[label_end] == b']'
-          && bytes[label_end + 1] == b'('
-          && bytes[label_end + 2] == b'#'
-        {
-          let mut j = label_end + 3;
-
-          while j < len {
-            let ch = input[j..].chars().next().unwrap();
-            if ch == ')' {
-              i = j + ch.len_utf8();
-              continue 'outer;
-            }
-            j += ch.len_utf8();
-          }
-        }
-      }
+    let start = i + rel_open;
+    if start > i {
+      out.push_str(&input[i..start]);
     }
 
-    let ch = input[i..].chars().next().unwrap();
-    out.push(ch);
-    i += ch.len_utf8();
+    if start + PREFIX_LEN <= len
+      && bytes[start + 1..start + 1 + LABEL.len()].eq_ignore_ascii_case(LABEL.as_bytes())
+      && &bytes[start + 1 + LABEL.len()..start + PREFIX_LEN] == b"](#"
+    {
+      if let Some(rel_close) = input[start + PREFIX_LEN..].find(')') {
+        i = start + PREFIX_LEN + rel_close + 1;
+        continue;
+      }
+      // No closing ')' exists in the remainder of the input, so no later
+      // skip-to-content marker can be closed either.
+      out.push_str(&input[start..]);
+      break;
+    }
+
+    out.push('[');
+    i = start + 1;
   }
 
   out
@@ -1015,9 +1022,23 @@ mod tests {
       include_tags: Vec::new(),
       exclude_tags: Vec::new(),
       only_main_content,
-      omce_signatures: None,
     })
     .expect("transform_html should succeed")
+  }
+
+  #[test]
+  fn flattens_nesting_deeper_than_the_limit() {
+    let depth = 20_000;
+    let html = format!(
+      "<body>{}<p>first</p><p>second</p>{}</body>",
+      "<div>".repeat(depth),
+      "</div>".repeat(depth)
+    );
+
+    let out = transform(&html, false);
+
+    assert!(out.contains("<div></div><div></div>"));
+    assert!(out.contains("<p>first</p><p>second</p>"));
   }
 
   #[test]
@@ -1095,5 +1116,90 @@ mod tests {
     assert!(main_only.contains("Department list"));
     assert!(!main_only.contains("Site navigation"));
     assert!(!main_only.contains("Footer quick links"));
+  }
+
+  #[test]
+  fn escapes_unescaped_newlines_in_links_without_double_escaping() {
+    assert_eq!(
+      post_process_markdown_text("[a\nb](https://example.com)"),
+      "[a\\\nb](https://example.com)"
+    );
+
+    let single_escaped = "[Title with `/api`\\\nsubtitle](https://example.com/api)";
+    assert_eq!(post_process_markdown_text(single_escaped), single_escaped);
+
+    let blank_line_escaped = "[Heading\\\n\\\nDescription](https://example.com/card)";
+    assert_eq!(
+      post_process_markdown_text(blank_line_escaped),
+      blank_line_escaped
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[literal\\\\\nnext](https://example.com)"),
+      "[literal\\\\\\\nnext](https://example.com)"
+    );
+
+    let once = post_process_markdown_text("[line 1\n\nline 2](https://example.com)");
+    assert_eq!(post_process_markdown_text(&once), once);
+
+    assert_eq!(
+      post_process_markdown_text("outside\n[inside\nlink](https://example.com)\nafter"),
+      "outside\n[inside\\\nlink](https://example.com)\nafter"
+    );
+
+    assert_eq!(
+      post_process_markdown_text("[a\r\nb](https://example.com)"),
+      "[a\\\r\nb](https://example.com)"
+    );
+    let crlf_escaped = "[a\\\r\nb](https://example.com)";
+    assert_eq!(post_process_markdown_text(crlf_escaped), crlf_escaped);
+  }
+
+  #[test]
+  fn removes_skip_to_content_links_and_preserves_unclosed_markers() {
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](#main)Hello"),
+      "Hello"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("Before [skip to content](#sec-1) mid [SKIP TO CONTENT](#) end"),
+      "Before  mid  end"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("café [Skip to Content](#héllo) 🌍 [Keep](https://example.com)"),
+      "café  🌍 [Keep](https://example.com)"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](https://example.com)"),
+      "[Skip to Content](https://example.com)"
+    );
+    assert_eq!(
+      remove_skip_to_content_links(
+        "start [Skip to Content](#a) keep [Skip to Content](#unclosed [Skip to Content](#also-unclosed"
+      ),
+      "start  keep [Skip to Content](#unclosed [Skip to Content](#also-unclosed"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[Skip to Content](#first [Skip to Content](#second) tail"),
+      " tail"
+    );
+    assert_eq!(
+      remove_skip_to_content_links("[éééééééééé](#main)"),
+      "[éééééééééé](#main)"
+    );
+  }
+
+  #[test]
+  fn handles_many_unclosed_skip_to_content_markers_in_linear_time() {
+    let input = "[Skip to Content](#".repeat(50_000);
+    let start = std::time::Instant::now();
+    let out = post_process_markdown_text(&input);
+    let elapsed = start.elapsed();
+
+    assert_eq!(out, input);
+    assert!(
+      elapsed < std::time::Duration::from_secs(2),
+      "post_process_markdown_text took too long ({elapsed:?}) on repeated unclosed markers"
+    );
   }
 }
