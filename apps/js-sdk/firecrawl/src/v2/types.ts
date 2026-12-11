@@ -942,6 +942,24 @@ export interface SkillCard {
   similarity?: number;
 }
 
+export type SearchAdditionalResultType =
+  | "person"
+  | "company"
+  | "stock"
+  | "jobs"
+  | "paper"
+  | "vertical";
+
+export interface SearchAdditionalResult {
+  type: SearchAdditionalResultType;
+  url?: string;
+  title?: string;
+  summary?: string;
+  attribution?: string | null;
+  asOf?: string | null;
+  data: Record<string, unknown>;
+}
+
 export interface SearchData {
   agent_hints?: string[];
   warning?: string;
@@ -950,6 +968,7 @@ export interface SearchData {
   images?: Array<SearchResultImages | Document>;
   tools?: DiscoveredTool[];
   skills?: SkillCard[];
+  additionalResults?: SearchAdditionalResult[];
 }
 
 /** A complete tool contract returned by semantic or contextual discovery. */
@@ -1107,6 +1126,8 @@ export interface CategoryOption {
 
 export interface SearchRequest {
   query: string;
+  /** Enable or disable automatic supplemental structured enrichment (`data.additionalResults`). */
+  enrichment?: boolean;
   /** Include domain-matched tools in tools alongside semantic matches. */
   domainTools?: boolean;
   /** Compact by default; summary adds metadata, full includes contracts. */
