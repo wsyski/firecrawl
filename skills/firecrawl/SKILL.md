@@ -36,6 +36,15 @@ limit; Wikipedia engine data-policy routing moved to the hosted overlay. Native 
 and SDK video `maxResolution` typing do not change this instance's API. Rebuild the API before
 relying on any of it; the live checks above describe the previous container.
 
+The 2026-12-11 merge (upstream tip `618cd4d5b`) refines `onlyMainContent` (misfire fallback
+generalized to non-paragraph layouts, heading permalink anchors and leading boilerplate stripped,
+headers inside main/article preserved, inert template elements dropped), makes `/v2/map`
+exact-host-first with normalized fragments and path scope, and preserves seed URLs on subpath
+crawls. Vendor policy checks are log-only and the zero-data-retention plumbing never fires on this
+stack (no ZDR context); the new `ONLY_MAIN_CONTENT_MISFIRE_FALLBACK` (default `shadow`) and OTEL
+log-export keys are optional, so `.env` is unchanged. Health, scrape, map and search (SearXNG
+answering, `.provenance` intact) re-verified on the rebuilt container 2026-12-11.
+
 ## `fc` (preferred)
 
 ```bash
