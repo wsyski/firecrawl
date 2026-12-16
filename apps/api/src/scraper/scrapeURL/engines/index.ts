@@ -1,4 +1,8 @@
 import type { ScrapeActionContent } from "../../../lib/entities";
+import type {
+  ActionOutcome,
+  NetworkResponse,
+} from "../../../controllers/v2/types";
 import { config } from "../../../config";
 import type { JsonObject } from "../../../lib/json-types";
 import type { Meta } from "..";
@@ -15,9 +19,13 @@ import {
   isWikimediaUrl,
 } from "./wikipedia";
 import { hasFormatOfType } from "../../../lib/format-utils";
+import { isRawBase64Only, prefersMarkdownDirect } from "../lib/markdownOptions";
 import type { PdfMetadata } from "./pdf/types";
 import { AgentIndexOnlyError, NoCachedDataError } from "../error";
-import { hasCustomRequestContext } from "../lib/request-context";
+import {
+  hasCustomRenderingOptions,
+  hasCustomRequestContext,
+} from "../lib/request-context";
 import { FILE_FEATURE_FLAGS } from "../lib/handoffFeatureFlags";
 import { service } from "../../../service";
 import type {
@@ -53,7 +61,10 @@ export interface EngineScrapeResult {
       value: unknown;
     }>;
     pdfs: Array<string>;
+    outcomes?: Array<ActionOutcome>;
   };
+
+  network?: Array<NetworkResponse>;
 
   pdfMetadata?: PdfMetadata;
 
@@ -62,6 +73,9 @@ export interface EngineScrapeResult {
   };
 
   contentType?: string;
+  etag?: string;
+  partial?: boolean;
+  timedOutFormats?: Array<string>;
 
   postprocessorsUsed?: Array<string>;
   warning?: string;
@@ -166,7 +180,12 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   const screenshotFormat = hasFormatOfType(meta.options.formats, "screenshot");
   const hasCustomScreenshotSettings =
     screenshotFormat?.viewport !== undefined ||
-    screenshotFormat?.quality !== undefined;
+    screenshotFormat?.quality !== undefined ||
+    screenshotFormat?.selector !== undefined ||
+    screenshotFormat?.clip !== undefined ||
+    (screenshotFormat?.format !== undefined &&
+      screenshotFormat.format !== "png") ||
+    screenshotFormat?.settleAnimations === false;
 
   const extOptions = meta.options as Meta["options"] & {
     maxAge?: number;
@@ -174,8 +193,12 @@ function shouldAllowCacheEngines(meta: Meta): boolean {
   };
   return (
     !hasCustomScreenshotSettings &&
+    !hasFormatOfType(meta.options.formats, "network") &&
+    !hasFormatOfType(meta.options.formats, "rawBase64") &&
+    !prefersMarkdownDirect(meta.options.formats) &&
     extOptions.maxAge !== 0 &&
-    !hasCustomRequestContext(extOptions)
+    !hasCustomRequestContext(extOptions) &&
+    !hasCustomRenderingOptions(extOptions)
   );
 }
 
@@ -279,6 +302,22 @@ export function resolveCandidateEngines(
   return resolved;
 }
 
+const NON_RAW_BASE64_ENGINES = new Set<string>([
+  "playwright",
+  "wikipedia",
+  "exchange",
+  "fire-engine;tlsclient",
+  "fire-engine;tlsclient;stealth",
+]);
+
+function isRawBase64CapableEngine(engine: Engine): boolean {
+  if (NON_RAW_BASE64_ENGINES.has(engine)) {
+    return false;
+  }
+  const registered = service.engines.get(engine);
+  return registered?.cache !== true;
+}
+
 export async function buildFallbackList(
   meta: Meta,
 ): Promise<Array<FallbackEngineEntry>> {
@@ -296,6 +335,10 @@ export async function buildFallbackList(
     });
   }
 
+  if (hasFormatOfType(meta.options.formats, "rawBase64") !== undefined) {
+    selected = selected.filter(entry => isRawBase64CapableEngine(entry.engine));
+  }
+
   meta.logger.info("Selected engines", {
     selectedEngines: selected,
   });
@@ -310,7 +353,9 @@ async function selectFallbackList(
     minAge?: number;
     lockdown?: boolean;
   };
-  if (hasFormatOfType(meta.options.formats, "rawBase64")) {
+  const hasRawBase64 =
+    hasFormatOfType(meta.options.formats, "rawBase64") !== undefined;
+  if (hasRawBase64) {
     if (meta.internalOptions.agentIndexOnly) {
       throw new AgentIndexOnlyError();
     }
@@ -319,7 +364,19 @@ async function selectFallbackList(
       throw new NoCachedDataError();
     }
 
-    return [];
+    if (extOptions.lockdown) {
+      return [];
+    }
+  }
+
+  if (hasFormatOfType(meta.options.formats, "network")) {
+    if (meta.internalOptions.agentIndexOnly) {
+      throw new AgentIndexOnlyError();
+    }
+
+    if (extOptions.minAge !== undefined) {
+      throw new NoCachedDataError();
+    }
   }
 
   const enabled = service.engines.enabled();
@@ -329,6 +386,27 @@ async function selectFallbackList(
   const cacheEngines: Array<Engine> = enabled
     .filter(engine => engine.cache === true)
     .map(engine => engine.name);
+
+  if (hasRawBase64) {
+    const rawBase64Only = isRawBase64Only(meta.options.formats);
+    if (rawBase64Only && meta.internalOptions.forceEngine === undefined) {
+      if (
+        _engines.includes("fetch") &&
+        isEngineAllowedByPolicy(meta, "fetch")
+      ) {
+        return [{ engine: "fetch", unsupportedFeatures: new Set() }];
+      }
+      return [];
+    }
+    const allowedForRawBase64 = rawBase64Only
+      ? new Set<string>(["fetch"])
+      : new Set<string>(["fetch", "pdf", "document"]);
+    for (let i = _engines.length - 1; i >= 0; i--) {
+      if (!allowedForRawBase64.has(_engines[i])) {
+        _engines.splice(i, 1);
+      }
+    }
+  }
 
   if (extOptions.lockdown) {
     _engines.length = 0;
@@ -353,20 +431,39 @@ async function selectFallbackList(
     }
   }
 
-  const currentEngines =
+  const rawCurrentEngines =
     meta.internalOptions.forceEngine !== undefined
       ? Array.isArray(meta.internalOptions.forceEngine)
         ? meta.internalOptions.forceEngine
         : [meta.internalOptions.forceEngine]
       : _engines;
+  const currentEngines = hasRawBase64
+    ? rawCurrentEngines.filter(isRawBase64CapableEngine)
+    : rawCurrentEngines;
 
-  // Score stealthProxy (and, in this fork, screenshot) only when at least one
-  // non-cache, non-file candidate engine actually provides it. Otherwise
-  // counting the flag would narrow an HTML scrape down to file parsers, or a
-  // screenshot request without fire-engine to nothing; the normal engines run
-  // and the field is reported as dropped.
-  const fetcherSupports = (flag: FeatureFlag) =>
-    currentEngines.some(engine => {
+  const allowedEngines = currentEngines.filter(engine =>
+    isEngineAllowedByPolicy(meta, engine),
+  );
+  const candidateEngines =
+    meta.featureFlags.has("network") &&
+    meta.internalOptions.forceEngine === undefined
+      ? allowedEngines.filter(engine => {
+          const registered = service.engines.get(engine);
+          return (
+            registered !== undefined &&
+            hasFeature(registered.features, "network")
+          );
+        })
+      : allowedEngines;
+
+  // Score stealthProxy, rendering-control, and (in this fork) screenshot flags
+  // only when at least one non-cache, non-file candidate engine declares
+  // support for them. Otherwise counting an unsupported flag in self-hosted
+  // setups without a full browser engine would exclude every available engine
+  // with NoEnginesLeftError; the normal engines run and the field is reported
+  // as dropped instead.
+  const hasCapablePageEngine = (flag: FeatureFlag): boolean =>
+    candidateEngines.some(engine => {
       const registered = service.engines.get(engine);
       return (
         registered !== undefined &&
@@ -375,16 +472,28 @@ async function selectFallbackList(
         !isFileOnlyEngine(registered)
       );
     });
-  const scoresStealthProxy = fetcherSupports("stealthProxy");
-  const scoresScreenshot = fetcherSupports("screenshot");
+  const scoresStealthProxy = hasCapablePageEngine("stealthProxy");
+  // In this fork the screenshot flags are gated on the plain "screenshot"
+  // feature even for the full-screen variant.
+  const scoresScreenshot = hasCapablePageEngine("screenshot");
+  const conditionallyScoredFlags = new Set<FeatureFlag>([
+    "stealthProxy",
+    "viewport",
+    "colorScheme",
+    "waitForSelector",
+    "dismissOverlays",
+    "includeFrames",
+  ]);
+  const scoredConditionalFlags = new Set<FeatureFlag>(
+    [...conditionallyScoredFlags].filter(flag => hasCapablePageEngine(flag)),
+  );
   const isScoredFlag = (flag: FeatureFlag) => {
-    if (flag === "stealthProxy") {
-      return scoresStealthProxy;
-    }
     if (flag === "screenshot" || flag === "screenshot@fullScreen") {
       return scoresScreenshot;
     }
-    return true;
+    return (
+      !conditionallyScoredFlags.has(flag) || scoredConditionalFlags.has(flag)
+    );
   };
 
   const prioritySum = [...meta.featureFlags]
@@ -397,11 +506,7 @@ async function selectFallbackList(
     unsupportedFeatures: Set<FeatureFlag>;
   }> = [];
 
-  for (const engine of currentEngines) {
-    if (!isEngineAllowedByPolicy(meta, engine)) {
-      continue;
-    }
-
+  for (const engine of candidateEngines) {
     const registered = service.engines.get(engine);
     if (!registered) {
       meta.logger.warn("Skipping unregistered engine", { engine });
@@ -422,7 +527,11 @@ async function selectFallbackList(
       .filter(isScoredFlag)
       .reduce((a, x) => a + getFeaturePriority(x), 0);
 
-    if (supportScore >= priorityThreshold) {
+    if (
+      supportScore >= priorityThreshold ||
+      (meta.featureFlags.has("network") &&
+        hasFeature(registered.features, "network"))
+    ) {
       selectedEngines.push({ engine, supportScore, unsupportedFeatures });
     }
   }

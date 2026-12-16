@@ -21,6 +21,10 @@ const FORMAT_FIELDS: Record<FormatType, Array<keyof Document>> = {
   json: ["json", "extract"],
   screenshot: ["screenshot"],
   attributes: ["attributes"],
+  emails: ["emails"],
+  phoneNumbers: ["phoneNumbers"],
+  parse: ["parsed"],
+  network: ["network"],
   // question and its legacy alias query both answer into document.answer.
   question: ["answer"],
   query: ["answer"],

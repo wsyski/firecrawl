@@ -27,6 +27,7 @@ import { parseMarkdown } from "../../lib/html-to-markdown";
 import { hasFormatOfType } from "../../lib/format-utils";
 import { addDroppedFormats } from "../../lib/dropped-formats";
 import type { FormatType } from "../../lib/dropped-formats";
+import { isRawBase64Only } from "./lib/markdownOptions";
 import {
   ActionError,
   AddFeatureError,
@@ -39,6 +40,7 @@ import {
   RemoveFeatureError,
   SiteError,
   UnsupportedFileError,
+  MarkdownNotAvailableError,
   SSLError,
   PDFInsufficientTimeError,
   PDFOCRRequiredError,
@@ -309,7 +311,10 @@ function buildFeatureFlags(
     }
   }
 
-  if (options.waitFor !== 0) {
+  if (typeof options.waitFor === "string") {
+    flags.add("waitFor");
+    flags.add("waitForSelector");
+  } else if (options.waitFor !== 0) {
     flags.add("waitFor");
   }
 
@@ -323,6 +328,22 @@ function buildFeatureFlags(
 
   if (options.mobile) {
     flags.add("mobile");
+  }
+
+  if (options.viewport !== undefined) {
+    flags.add("viewport");
+  }
+
+  if (options.colorScheme !== undefined) {
+    flags.add("colorScheme");
+  }
+
+  if (options.dismissCookies === true || options.dismissPopups === true) {
+    flags.add("dismissOverlays");
+  }
+
+  if (options.includeFrames !== undefined) {
+    flags.add("includeFrames");
   }
 
   if (options.skipTlsVerification) {
@@ -355,6 +376,10 @@ function buildFeatureFlags(
     // engines/image and lib/image-ocr-gate). Everything else stays on the
     // ordinary waterfall and fails as an unsupported file, exactly as before.
     flags.add("image");
+  }
+
+  if (hasFormatOfType(options.formats, "network")) {
+    flags.add("network");
   }
 
   if (options.blockAds === false) {
@@ -808,6 +833,12 @@ async function scrapeURLLoopIterInner(
     const hasQuestion = hasFormatOfType(meta.options.formats, "question");
     const hasQuery = hasFormatOfType(meta.options.formats, "query");
     const hasRawBase64 = hasFormatOfType(meta.options.formats, "rawBase64");
+    const rawBase64Only = isRawBase64Only(meta.options.formats);
+    const hasNetwork = hasFormatOfType(meta.options.formats, "network");
+    const isNetworkOnly =
+      hasNetwork !== undefined &&
+      !meta.needsMarkdown &&
+      meta.options.formats.every(f => f.type === "network");
     const needsMarkdown =
       meta.needsMarkdown ||
       hasMarkdown ||
@@ -820,7 +851,7 @@ async function scrapeURLLoopIterInner(
     const htmlSize = engineResult.html?.length ?? 0;
     const shouldSkipMarkdownCheck = htmlSize > MAX_HTML_SIZE_FOR_MARKDOWN_CHECK;
 
-    if (hasRawBase64) {
+    if (rawBase64Only) {
       checkMarkdown = engineResult.rawBase64 !== undefined ? "rawBase64" : "";
     } else if (
       meta.internalOptions.teamId === "sitemap" ||
@@ -875,9 +906,17 @@ async function scrapeURLLoopIterInner(
       service.engines.get(engine)?.allowEmptyContent === true &&
       isGoodStatusCode &&
       hasNoPageError;
-    const hasRequiredOutput = hasRawBase64
+    const hasRequiredOutput = rawBase64Only
       ? engineResult.rawBase64 !== undefined
-      : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
+      : isNetworkOnly
+        ? engineResult.network !== undefined
+        : hasRawBase64
+          ? engineResult.rawBase64 !== undefined &&
+            (allowsEmptyContent ||
+              isLongEnough ||
+              !isGoodStatusCode ||
+              engineResult.statusCode === 204)
+          : allowsEmptyContent || isLongEnough || !isGoodStatusCode;
     const isLikelyProxyError = [401, 403, 429].includes(
       engineResult.statusCode,
     );
@@ -1330,6 +1369,18 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       proxyUsed: engineResult.proxyUsed ?? "basic",
       postprocessorsUsed: engineResult.postprocessorsUsed,
     };
+    if (engineResult.etag) {
+      metadata.etag = engineResult.etag;
+    }
+    if (engineResult.partial) {
+      metadata.partial = true;
+    }
+    if (
+      engineResult.timedOutFormats &&
+      engineResult.timedOutFormats.length > 0
+    ) {
+      metadata.timedOutFormats = [...engineResult.timedOutFormats];
+    }
     if (engineResult.pdfMetadata?.totalPages !== undefined) {
       metadata.totalPages = engineResult.pdfMetadata.totalPages;
     }
@@ -1355,6 +1406,7 @@ async function scrapeURLLoop(meta: Meta): Promise<ScrapeUrlResponse> {
       rawBase64: engineResult.rawBase64,
       screenshot: engineResult.screenshot,
       actions: engineResult.actions,
+      network: engineResult.network,
       metadata,
     };
 
@@ -1966,6 +2018,14 @@ export async function scrapeURL(
           meta.logger.warn("scrapeURL: Tried to scrape unsupported file", {
             error,
           });
+        } else if (error instanceof MarkdownNotAvailableError) {
+          errorType = "MarkdownNotAvailableError";
+          meta.logger.warn(
+            "scrapeURL: Site did not publish Markdown directly as required by sourcePreference",
+            {
+              error,
+            },
+          );
         } else if (error instanceof PDFInsufficientTimeError) {
           errorType = "PDFInsufficientTimeError";
           meta.logger.warn("scrapeURL: Insufficient time to process PDF", {
